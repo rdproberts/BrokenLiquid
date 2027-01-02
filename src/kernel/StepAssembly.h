@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+class STEPCAFControl_Writer;
+
 namespace bl::kernel {
 
 struct StepPart {
@@ -62,5 +64,10 @@ struct ExportPart {
 ExportResult exportAssembly(const std::string& name, const std::vector<ExportPart>& parts,
                             const std::vector<StepInstance>& instances, const std::filesystem::path& file,
                             ExportFormat format, const ExportOptions& options = {}, const std::vector<StepGroup>& groups = {});
+
+// Before writing, the kernel compares all corners of all openings of a face, to split those that two
+// share. In a copper area with some hundred openings that takes minutes, so this asks for it only if
+// one of the shapes has such a corner.
+void splitCornersIfShared(STEPCAFControl_Writer& writer, const std::vector<TopoDS_Shape>& shapes);
 
 } // namespace bl::kernel

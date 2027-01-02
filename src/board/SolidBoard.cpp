@@ -389,8 +389,28 @@ const SolidKinds::Kind& SolidKinds::of(const Design& design, const Component* co
 SolidBoard::SolidBoard()
     : m_print(std::make_shared<SolidPrint>()), m_shape(std::make_shared<BoardShape>()), m_part(std::make_shared<doc::PartModel>()) {}
 
+namespace {
+
+// Keep the same snapshot for the view and for exporting copper, even after the view has drawn it.
+struct DesignPrint final : doc::BoardPrint {
+    DesignPrint(std::shared_ptr<SolidPrint> print, const Design& snapshot)
+        : BoardPrint([this, print] { return print->layersOf(design); }), design(snapshot) {}
+    Design design;
+};
+
+} // namespace
+
+const Design* designOf(const doc::PartModel& part) {
+    if (part.prints.size() == 1 && !part.features.empty() && part.features.front().id == solidFeature()) {
+        if (auto* print = dynamic_cast<const DesignPrint*>(part.prints.front().print.get())) {
+            return &print->design;
+        }
+    }
+    return nullptr;
+}
+
 void SolidBoard::printOn(doc::PartModel& part) const {
-    part.prints = {{std::make_shared<doc::BoardPrint>([print = m_print, design = m_parts.design()] { return print->layersOf(design); }), {}}};
+    part.prints = {{std::make_shared<DesignPrint>(m_print, m_parts.design()), {}}};
 }
 
 std::shared_ptr<const BoardShape> SolidBoard::shapeOf() {
@@ -558,6 +578,27 @@ std::shared_ptr<const doc::PartModel> solidOf(const Design& design) {
     SolidBoard board;
     board.follow(design);
     return board.part();
+}
+
+// Include the through vias which the interactive model leaves covered.
+std::shared_ptr<const doc::PartModel> drilledPlate(const Design& design, const BoardShape& source, bool plated,
+                                                   std::optional<Length> thickness) {
+    auto shape = std::make_shared<BoardShape>(source);
+    shape->thickness = thickness.value_or(shape->thickness);
+    shape->placements.clear();
+    shape->bodies.clear();
+    Drills drills(*shape, design.form.shape->board);
+    for (const Via& via : design.layout.vias) {
+        Pad pad;
+        pad.at = via.at;
+        pad.hole = Hole{via.hole, via.hole, true};
+        drills.add(pad, "via." + via.id.toString(QUuid::WithoutBraces).toStdString(), {}, "via");
+    }
+    drills.finish();
+    if (!plated && shape->finish) {
+        shape->finish->plated = shape->finish->edge;
+    }
+    return partOf(design, shape, nullptr);
 }
 
 LoadedSolid loadSolid(const QString& path) {

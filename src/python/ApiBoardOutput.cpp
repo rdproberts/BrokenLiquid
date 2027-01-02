@@ -3,6 +3,7 @@
 // Page marks, copying circuits, and pages as files.
 
 #include "board/CircuitCopy.h"
+#include "board/FinishedBoard.h"
 #include "board/PageMarks.h"
 #include "board/PageOutput.h"
 
@@ -190,6 +191,22 @@ void defineOutput(py::module_& m, py::class_<PyBoard, PyDocument>& cls, py::clas
             sheets.title = p.get().name;
             write(sheets, path);
         }, "path"_a, py::kw_only(), "colour"_a = false, "Saves the page with its border and title block as a .pdf, .svg, .dxf or .png file.");
+    cls.def("export", [](const PyBoard& b, const py::object& path, const std::string& quality, const py::object& tolerance,
+                         bool parts, bool copper, bool plated, double minHeight) {
+        const QString file = outputPath(path);
+        const auto format = kernel::exportFormatFor(file.toStdWString());
+        if (!format) throw Error("Use a 3D file name such as .step, .glb, .stl or .3mf.");
+        const auto options = exportOptions(quality, tolerance, kernel::isMeshFormat(*format));
+        const auto result = board::exportBoard(b.board().design(), file.toStdWString(), *format,
+                                               {parts, copper, plated, minHeight}, options);
+        if (!result.ok) throw Error(result.error);
+        if (!result.warning.empty()) warn(QString::fromStdString(result.warning));
+        return exported(file, result, false);
+    }, "path"_a, "quality"_a = "", "tolerance"_a = py::none(), py::kw_only(), "parts"_a = true,
+       "copper"_a = false, "plated"_a = true, "min_height"_a = 0.0,
+       "Writes the finished board to STEP, GLB, STL or 3MF. Returns a dict with path, bodies, shapes and triangles. "
+       "parts=False leaves off the components. min_height omits those shorter than this many mm. "
+       "copper adds thin solids by net and layer. plated keeps the STEP finish of plated bores.");
     cls.def("export_pages", [](const PyBoard& b, const py::object& path, const py::object& pages, bool colour) {
         return write(board::sheetsFor(b.board().design(), b.board().title(), {pagesGiven(b, pages), colour}), path);
     }, "path"_a, "pages"_a = py::none(), py::kw_only(), "colour"_a = false,

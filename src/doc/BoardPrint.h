@@ -25,6 +25,7 @@ class BoardPrint {
 public:
     using Make = std::function<std::vector<PrintLayer>()>;
     explicit BoardPrint(Make make) : m_make(std::move(make)) {}
+    virtual ~BoardPrint() = default;
 
     const std::vector<PrintLayer>& layers() const {
         if (m_make) {

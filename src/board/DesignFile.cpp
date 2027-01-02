@@ -67,12 +67,20 @@ void readParts(const json& j, Design& design) {
 }
 
 json settingsJson(const Design& design) {
-    return {{"fileId", text(design.fileId)},
+    json fits = json::array();
+    for (const auto& [pair, reason] : design.fits.asKeyValueRange()) {
+        fits.push_back({{"first", text(pair.first)}, {"second", text(pair.second)}, {"reason", reason.toStdString()}});
+    }
+    json out{{"fileId", text(design.fileId)},
             {"units", {{"system", units::systemName(design.units.system)},
                        {"decimals", design.units.decimals},
                        {"angleDecimals", design.units.angleDecimals}}},
             {"pages", electrical::toJson(design.drafting)},
             {"list", toJson(design.list)}};
+    if (!fits.empty()) {
+        out["fits"] = std::move(fits);
+    }
+    return out;
 }
 
 void readSettings(const json& j, Design& design) {
@@ -86,6 +94,15 @@ void readSettings(const json& j, Design& design) {
     }
     if (j.contains("list")) {
         design.list = partsSetupFrom(j.at("list"));
+    }
+    if (j.contains("fits")) {
+        for (const auto& fit : j.at("fits")) {
+            const auto a = id(fit, "first"), b = id(fit, "second");
+            const auto reason = QString::fromStdString(fit.at("reason").get<std::string>()).trimmed();
+            if (a != b && !reason.isEmpty()) {
+                design.fits[std::minmax(a, b)] = reason;
+            }
+        }
     }
 }
 

@@ -11,6 +11,7 @@
 #include "ui/AnalysisCommand.h"
 #include "ui/AssemblyTreePanel.h"
 #include "ui/board/BoardPage.h"
+#include "ui/board/FinishDialogs.h"
 #include "ui/electrical/SheetCanvas.h"
 #include "ui/board/BoardTreePanel.h"
 #include "ui/board/FootprintDialog.h"
@@ -1510,6 +1511,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
     m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.solid"});
+    m_commandBar->addGroup(m_layoutTab, {"board.fit", "board.export"});
     m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare", "board.footprint", "board.libraryReview"});
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
@@ -1522,6 +1524,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_layoutTab, false);
     m_solidTab = m_commandBar->addTab(tr("Board in 3D (Preview)"));
     m_commandBar->addGroup(m_solidTab, {"board.layout", "board.solid.reveal"});
+    m_commandBar->addGroup(m_solidTab, {"board.fit", "board.export"});
     m_commandBar->addGroup(m_solidTab, {"board.solid.copper", "board.solid.print", "board.solid.areas", "board.colors"});
     m_commandBar->addGroup(m_solidTab, {"view.section", "evaluate.measure"});
     m_commandBar->addGroup(m_solidTab, {"file.makeDrawing"});
@@ -3145,18 +3148,19 @@ void MainWindow::partOpened(DocumentView* view, const QString& path) {
 
 // --- Export ------------------------------------------------------------------------------------------
 
-void MainWindow::exportDocument() {
+void MainWindow::exportDocument(bool finished) {
     if (activeDrawing()) {
         exportDrawing();
         return;
     }
-    if (activeBoard()) {
+    auto* board = activeBoard();
+    if (board && !finished && !m_activeView->board()->showsSolid()) {
         exportPages();
         return;
     }
-    doc::Document* d = activeDocument();
+    doc::Document* d = board ? nullptr : activeDocument();
     assembly::AssemblyDocument* a = activeAssembly();
-    if (!d && !a) {
+    if (!d && !a && !board) {
         return;
     }
     if (m_importsBusy > 0 || m_exportsBusy > 0) {
@@ -3165,9 +3169,10 @@ void MainWindow::exportDocument() {
     }
     const QString title = m_activeView->base()->title();
     const auto isVisible = [](const doc::Body& b) { return b.visible && !b.shape.IsNull(); };
-    const bool any = d ? std::any_of(d->model().bodies.begin(), d->model().bodies.end(), isVisible)
-                       : std::any_of(a->model().components.begin(), a->model().components.end(),
-                                     [](const assembly::Component& c) { return c.part && !c.suppressed && !c.hidden; });
+    const bool any = board || (d && std::ranges::any_of(d->model().bodies, isVisible)) ||
+                     (a && std::ranges::any_of(a->model().components, [](const assembly::Component& c) {
+                         return c.part && !c.suppressed && !c.hidden;
+                     }));
     if (!any) {
         QMessageBox::information(this, tr("Export"), tr("%1 has nothing visible to export.").arg(title));
         return;
@@ -3265,8 +3270,8 @@ void MainWindow::exportDocument() {
     assembly::AssemblyExport whole;
     if (d) {
         bodies = doc::exportBodiesOf(d->model(), mesh);
-    } else {
-        whole = assembly::exportOf(a->model(), mesh, exploded);
+    } else if (!prepareFinishedExport(this, board, a ? &a->model() : nullptr, *format, exploded, whole)) {
+        return;
     }
     if (into) {
         for (kernel::ExportBody& b : bodies) {

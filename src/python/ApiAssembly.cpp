@@ -15,6 +15,7 @@
 #include "assembly/Plug.h"
 #include "assembly/Motion.h"
 #include "assembly/StandardParts.h"
+#include "board/FinishedBoard.h"
 #include "doc/Fitting.h"
 #include "assembly/SubAssembly.h"
 #include "assembly/Urdf.h"
@@ -1015,7 +1016,7 @@ py::dict withCounts(py::dict out, const assembly::AssemblyModel& model) {
 }
 
 py::dict exportTo(const PyAssembly& a, const py::object& path, const std::string& quality, const py::object& tolerance, bool exploded,
-                  bool atOrigin) {
+                  bool atOrigin, bool boardParts, bool copper, bool plated, double minHeight) {
     const QString file = outputPath(path);
     if (exploded && a.assembly().model().exploded.isNull()) {
         throw Error("No exploded view is shown: show one first (assembly.exploded_views[0].explode()).");
@@ -1041,7 +1042,13 @@ py::dict exportTo(const PyAssembly& a, const py::object& path, const std::string
     kernel::ExportOptions options = exportOptions(quality, tolerance, kernel::isMeshFormat(*format));
     options.atOrigin = atOrigin;
     const assembly::AssemblyDocument& d = a.assembly();
-    const assembly::AssemblyExport whole = assembly::exportOf(d.model(), kernel::isMeshFormat(*format), exploded);
+    assembly::AssemblyExport whole;
+    try {
+        whole = board::finishedAssembly(d.model(), kernel::isMeshFormat(*format), exploded,
+                                        {boardParts, copper, plated, minHeight});
+    } catch (const std::exception& e) {
+        throw Error(e.what());
+    }
     if (whole.instances.empty()) {
         throw Error("The assembly has no visible components to export.");
     }
@@ -2560,7 +2567,8 @@ void defineAssembly(py::module_& m) {
            "exploded view shown is shared as it is. Returns what is in it: {\"path\", \"bodies\", \"shapes\": different ones among "
            "them, each stored once, \"components\", \"hidden\" and \"suppressed\": left out}.")
         .def("export", &exportTo, "path"_a, "quality"_a = "", "tolerance"_a = py::none(), py::kw_only(), "exploded"_a = false,
-             "at_origin"_a = false,
+             "at_origin"_a = false, "board_parts"_a = true, "copper"_a = false, "plated"_a = true, "min_height"_a = 0.0,
+             "For boards, board_parts, copper, plated and min_height work as in Board.export for 3D files. "
              "Writes what is visible as .step, .iges, .brep, .stl, .obj, .glb or .3mf; or as .urdf for robot simulators, "
              "with a link for each component, joints from the mates and the meshes in a folder beside it (warnings "
              "say what it could not keep). Components are where their mates put them; with exploded=True where the exploded view "

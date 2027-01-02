@@ -6,6 +6,8 @@
 #include "assembly/Urdf.h"
 #include "bl/Version.h"
 #include "board/BoardDocument.h"
+#include "board/FinishedBoard.h"
+#include "board/FitCheck.h"
 #include "board/GerberView.h"
 #include "board/LibraryReview.h"
 #include "board/PageOutput.h"
@@ -36,6 +38,7 @@
 #include <QGuiApplication>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace {
@@ -50,9 +53,14 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 simulators (meshes in a folder beside it)
                                 wiring projects, netlists and text harnesses to .blelec,
                                 .harness, .yaml, .net, .signals or .blocks (all parts and nets)
+                                circuits (.blpcb) to .pdf with links and bookmarks, .dxf, .svg or .png,
+                                and their boards to the 3D formats
       --quality <q>             of meshes: coarse, normal (default), fine
       --tolerance <mm>          of meshes: how far they may be from the shape
-                                circuits (.blpcb) to .pdf with links and bookmarks, .dxf, .svg or .png
+      --plate-only              of boards in 3D, also those in assemblies: without components
+      --min-height <mm>         without components shorter than this
+      --copper                  with solid copper by layer and net
+      --unplated                with plated holes bare, in STEP
       --pages <list>            of circuits: "1-3,5". All without it
       --colour                  of circuits: symbols, wires and names in colour, not in black
   blcli drawing <model> <out>   Makes a drawing of a part or assembly: .pdf, .dxf, .svg, .png or .bldraw
@@ -62,9 +70,12 @@ const char* const kHelp = R"(BrokenLiquid from the command line
                                 Write a preset or saved wiring report.
   blcli gerber <files> [--picture out.png]
                                 List Gerber and drill layers. Save a true-size PNG or SVG.
+  blcli check-board <design.blpcb> [--clearance mm] [--housing file]
+                                Whether placed parts run into each other or into a housing, which
+                                stands in board coordinates. Exit code 3: something was found
   blcli check-library <folder|design.blpcb> [component]
                                 Check components with their symbols, footprints and bodies.
-                                Exit code 1: something was found. 2: it could not be read
+                                Exit code 3: something was found
   blcli massprops <file>        Volume, area, mass and centre of mass
       --material <name>         for a part that has none
   blcli info <file>             What is in a file, and whether everything in it builds
@@ -263,7 +274,8 @@ int writePages(const bl::board::BoardDocument& d, const QString& out) {
     return error.isEmpty() ? 0 : failed(error);
 }
 
-int convert(const QString& in, const QString& out, const bl::kernel::ExportOptions& options, bool text) {
+int convert(const QString& in, const QString& out, const bl::kernel::ExportOptions& options, bool text,
+            const bl::board::FinishOptions& finish) {
     bl::python::HeadlessHost host;
     QString error;
     const auto wireFormat = bl::board::read::wiringFormat(out);
@@ -323,7 +335,9 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
     }
     const bool mesh = bl::kernel::isMeshFormat(*format);
     bl::kernel::ExportResult result;
-    if (part) {
+    if (const auto* board = qobject_cast<bl::board::BoardDocument*>(d)) {
+        result = bl::board::exportBoard(board->design(), out.toStdWString(), *format, finish, options);
+    } else if (part) {
         const std::vector<bl::kernel::ExportBody> bodies = bl::doc::exportBodiesOf(part->model(), mesh);
         if (bodies.empty()) {
             return failed(QStringLiteral("%1 has no visible bodies.").arg(QFileInfo(in).fileName()));
@@ -334,8 +348,7 @@ int convert(const QString& in, const QString& out, const bl::kernel::ExportOptio
         if (!a) {
             return failed(QStringLiteral("This document has no 3D model to export."));
         }
-        const bl::assembly::AssemblyExport whole =
-            bl::assembly::exportOf(a->model(), mesh);
+        const auto whole = bl::board::finishedAssembly(a->model(), mesh, false, finish);
         if (whole.instances.empty()) {
             return failed(QStringLiteral("%1 has no visible components.").arg(QFileInfo(in).fileName()));
         }
@@ -551,18 +564,13 @@ int main(int argc, char* argv[]) {
         if (arguments.isEmpty() || arguments.size() > 2) {
             return wrongUse(QStringLiteral("give a library folder or a board, and a component's name if you like"));
         }
-        // Scripts must see whether something was found, or nothing could be looked at.
-        const auto unread = [](const QString& why) {
-            failed(why);
-            return 2;
-        };
         try {
             const QFileInfo file(arguments.first());
             const QString path = file.absoluteFilePath(), name = arguments.value(1);
             bl::board::LibraryIssues issues;
             if (file.isDir()) {
                 if (!QFileInfo::exists(path + QStringLiteral("/library.json")) && !QDir(path + QStringLiteral("/components")).exists()) {
-                    return unread(QStringLiteral("%1 is no library").arg(path));
+                    return failed(QStringLiteral("%1 is no library").arg(path));
                 }
                 const auto library = bl::board::Library::read(path);
                 if (name.isEmpty()) {
@@ -570,14 +578,14 @@ int main(int argc, char* argv[]) {
                 } else if (const auto part = library->find(name)) {
                     issues = bl::board::checkPart(library->whole(*part));
                 } else {
-                    return unread(QStringLiteral("the library has no component called %1").arg(name));
+                    return failed(QStringLiteral("the library has no component called %1").arg(name));
                 }
             } else {
                 bl::python::HeadlessHost host;
                 QString error;
                 const auto* doc = qobject_cast<bl::board::BoardDocument*>(host.open(path, &error));
                 if (!doc) {
-                    return unread(error.isEmpty() ? QStringLiteral("%1 is no board").arg(path) : error);
+                    return failed(error.isEmpty() ? QStringLiteral("%1 is no board").arg(path) : error);
                 }
                 const auto& design = doc->design();
                 if (name.isEmpty()) {
@@ -585,15 +593,15 @@ int main(int argc, char* argv[]) {
                 } else if (const auto part = design.parts.value(name)) {
                     issues = bl::board::checkPart(bl::board::wholePart(design, *part));
                 } else {
-                    return unread(QStringLiteral("the board has no component called %1").arg(name));
+                    return failed(QStringLiteral("the board has no component called %1").arg(name));
                 }
             }
             for (const auto& issue : std::as_const(issues)) {
                 print(QStringLiteral("%1 | %2 | %3 | %4\n").arg(issue.part, issue.area, issue.item, issue.reason));
             }
-            return issues.isEmpty() ? 0 : 1;
+            return issues.isEmpty() ? 0 : 3;
         } catch (const std::exception& e) {
-            return unread(QString::fromUtf8(e.what()));
+            return failed(QString::fromUtf8(e.what()));
         }
     }
     if (verb == QLatin1String("report")) {
@@ -671,8 +679,14 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption text(QStringLiteral("text"));
     const QCommandLineOption pages(QStringLiteral("pages"), {}, QStringLiteral("list")), colour(QStringLiteral("colour"));
     const QCommandLineOption selfContained(QStringLiteral("self-contained"));
+    const QCommandLineOption plate(QStringLiteral("plate-only")), copper(QStringLiteral("copper")), bare(QStringLiteral("unplated"));
+    const QCommandLineOption height(QStringLiteral("min-height"), {}, QStringLiteral("mm"), QStringLiteral("0"));
+    const QCommandLineOption clearance(QStringLiteral("clearance"), {}, QStringLiteral("mm"), QStringLiteral("0"));
+    const QCommandLineOption housing(QStringLiteral("housing"), {}, QStringLiteral("file"));
     if (verb == QLatin1String("convert")) {
-        cli.addOptions({quality, tolerance, param, text, pages, colour});
+        cli.addOptions({quality, tolerance, param, text, pages, colour, plate, copper, bare, height});
+    } else if (verb == QLatin1String("check-board")) {
+        cli.addOptions({clearance, housing});
     } else if (verb == QLatin1String("drawing")) {
         cli.addOptions({standard, sheet});
     } else if (verb == QLatin1String("massprops")) {
@@ -697,6 +711,30 @@ int main(int argc, char* argv[]) {
     if (!QFileInfo::exists(files.front())) {
         return failed(QStringLiteral("%1 does not exist.").arg(QDir::toNativeSeparators(files.front())));
     }
+    if (verb == QLatin1String("check-board")) {
+        bool ok = false;
+        const double gap = cli.value(clearance).toDouble(&ok);
+        if (!ok || !std::isfinite(gap) || gap < 0) return wrongUse(QStringLiteral("Give a clearance of zero or more in mm."));
+        bl::python::HeadlessHost host;
+        QString error;
+        auto* board = qobject_cast<bl::board::BoardDocument*>(host.open(files.front(), &error));
+        if (!board) return failed(error.isEmpty() ? QStringLiteral("Choose a board design.") : error);
+        try {
+            int count = 0;
+            for (const auto& hit : bl::board::checkFit(*board, gap, cli.value(housing))) {
+                if (hit.reason.isEmpty()) {
+                    ++count;
+                    print(hit.text + QLatin1Char('\n'));
+                } else {
+                    print(QStringLiteral("%1 Ignored: %2\n").arg(hit.text, hit.reason));
+                }
+            }
+            print(QStringLiteral("%1 3D problem(s)\n").arg(count));
+            return count ? 3 : 0;
+        } catch (const std::exception& e) {
+            return failed(QString::fromUtf8(e.what()));
+        }
+    }
     if (cli.isSet(param)) {
         g_params = cli.values(param);
     }
@@ -706,7 +744,21 @@ int main(int argc, char* argv[]) {
             return wrongUse(QStringLiteral("--pages and --colour are for circuits: a .blpcb file to .pdf, .dxf, .svg or .png."));
         }
         const std::optional<bl::kernel::ExportOptions> options = meshOptions(cli);
-        return options && optionsFit(cli, files[1]) ? convert(files[0], files[1], *options, cli.isSet(text)) : 2;
+        if (!options || !optionsFit(cli, files[1])) return 2;
+        bool ok = false;
+        const double minimum = cli.value(height).toDouble(&ok);
+        if (!ok || !std::isfinite(minimum) || minimum < 0) return wrongUse(QStringLiteral("Give a minimum height of zero or more in mm."));
+        if ((cli.isSet(plate) || cli.isSet(copper) || cli.isSet(bare) || cli.isSet(height)) &&
+            (!bl::kernel::exportFormatFor(files[1].toStdWString()) ||
+             !QStringList{"blpcb", "blasm"}.contains(QFileInfo(files[0]).suffix().toLower()))) {
+            return wrongUse(QStringLiteral("Board options need a board or assembly and a 3D output file."));
+        }
+        try {
+            return convert(files[0], files[1], *options, cli.isSet(text),
+                           {!cli.isSet(plate), cli.isSet(copper), !cli.isSet(bare), minimum});
+        } catch (const std::exception& e) {
+            return failed(QString::fromUtf8(e.what()));
+        }
     }
     if (verb == QLatin1String("drawing")) {
         return makeDrawing(files[0], files[1], cli.value(standard), cli.value(sheet));

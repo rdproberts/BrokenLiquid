@@ -2,6 +2,10 @@
 
 #include "kernel/Naming.h"
 #include <BRepAlgoAPI_Section.hxx>
+#include <BRep_Builder.hxx>
+#include <Poly_Triangulation.hxx>
+#include <TopoDS_Face.hxx>
+#include <nlohmann/json.hpp>
 #include <BinTools.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
@@ -77,6 +81,94 @@ struct Reader {
     }
 };
 
+// The single-buffer, millimetre scene written by writeGlb. glTF 2.0, sections 2.6 and 2.10.
+// Use the existing triangles. A mesh gives the viewer no analytic surfaces to measure.
+Model glb(Reader in) {
+    using Json = nlohmann::json;
+    const auto size = in.data.size();
+    check(in.number() == 0x46546c67 && in.number() == 2 && in.number() == size);
+    const auto length = in.number();
+    check(in.number() == 0x4e4f534a);
+    const auto doc = Json::parse(in.take(length), [](int depth, auto, auto&) {
+        check(depth < 32);
+        return true;
+    });
+    const auto n = in.number();
+    check(in.number() == 0x004e4942 && in.data.size() == n);
+    check(doc.at("asset").at("generator") == "BrokenLiquid" && doc.at("asset").at("version") == "2.0");
+    const auto& nodes = doc.at("nodes");
+    const auto& meshes = doc.at("meshes");
+    check(nodes.is_array() && nodes.size() > 1 && nodes.size() <= maxItems);
+    check(meshes.is_array() && !meshes.empty() && meshes.size() <= maxItems);
+    check(nodes.at(0).at("scale") == Json::array({0.001, 0.001, 0.001}));
+    const auto index = [](const Json& item) {
+        check(item.is_number_unsigned() && item < maxBytes);
+        return item.get<size_t>();
+    };
+    size_t remaining = n;
+    const auto stream = [&](const Json& id, bool points) {
+        const auto& accessor = doc.at("accessors").at(index(id));
+        const auto& view = doc.at("bufferViews").at(index(accessor.at("bufferView")));
+        check(accessor.at("componentType") == (points ? 5126 : 5125));
+        check(accessor.at("type") == (points ? "VEC3" : "SCALAR"));
+        check(view.at("buffer") == 0 && !view.contains("byteStride") && !accessor.contains("byteOffset"));
+        const size_t offset = index(view.at("byteOffset")), bytes = index(view.at("byteLength"));
+        check(offset <= n && bytes <= n - offset && bytes > 0 && bytes <= remaining && bytes % 12 == 0);
+        check(bytes / (points ? 12 : 4) == index(accessor.at("count")));
+        remaining -= bytes;
+        return Reader{in.data.substr(offset, bytes)};
+    };
+    Model model;
+    for (const auto& mesh : meshes) {
+        const auto& primitive = mesh.at("primitives").at(0);
+        auto points = stream(primitive.at("attributes").at("POSITION"), true);
+        auto indices = stream(primitive.at("indices"), false);
+        const int vertices = static_cast<int>(points.data.size() / 12);
+        const int triangles = static_cast<int>(indices.data.size() / 12);
+        auto& body = model.bodies.emplace_back();
+        const auto& rgb = doc.at("materials").at(index(primitive.at("material"))).at("pbrMetallicRoughness").at("baseColorFactor");
+        for (int i = 0; i < 3; ++i) {
+            const float x = rgb.at(i).get<float>();
+            check(x >= 0 && x <= 1);
+            body.material.rgb[i] = x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.f / 2.4f) - 0.055f;
+        }
+        Handle(Poly_Triangulation) data = new Poly_Triangulation(vertices, triangles, false);
+        const auto coordinate = [&] {
+            const float x = std::bit_cast<float>(points.number());
+            check(std::isfinite(x) && std::abs(x) < 1.e12f);
+            return x;
+        };
+        for (int i = 1; i <= vertices; ++i) {
+            const gp_Pnt point{coordinate(), coordinate(), coordinate()};
+            data->SetNode(i, point);
+        }
+        const auto vertex = [&] { return indices.count(vertices - 1) + 1; };
+        for (int i = 1; i <= triangles; ++i) {
+            const Poly_Triangle triangle{vertex(), vertex(), vertex()};
+            data->SetTriangle(i, triangle);
+        }
+        TopoDS_Face face;
+        data->ComputeNormals();
+        BRep_Builder().MakeFace(face, data);
+        body.shape = face;
+    }
+    for (size_t i = 1; i < nodes.size(); ++i) {
+        const auto& source = nodes.at(i);
+        auto& node = model.nodes.emplace_back();
+        node.name = source.at("name").get<std::string>();
+        const auto body = index(source.at("mesh"));
+        check(body < model.bodies.size());
+        node.body = static_cast<int>(body);
+        if (source.contains("matrix")) {
+            const auto m = source.at("matrix").get<std::array<double, 16>>();
+            for (const double x : m) check(std::isfinite(x) && std::abs(x) < 1.e12);
+            node.local.SetValues(m[0],m[4],m[8],m[12], m[1],m[5],m[9],m[13], m[2],m[6],m[10],m[14]);
+            check(std::abs(node.local.ScaleFactor() - 1) < 1.e-7);
+        }
+    }
+    return model;
+}
+
 } // namespace
 
 gp_Trsf Model::world(int index) const {
@@ -137,8 +229,15 @@ std::string encode(const Model& m) {
 Model decode(std::string_view bytes) {
     check(bytes.size() <= maxBytes);
     Reader in{bytes};
+    if (bytes.starts_with("glTF")) {
+        try {
+            return glb(in);
+        } catch (...) {
+            throw std::runtime_error("Choose a complete GLB file exported by BrokenLiquid.");
+        }
+    }
     if (in.take(signature.size()) != signature || in.number() != version) {
-        throw std::runtime_error("Choose a supported .blview file.");
+        throw std::runtime_error("Choose a .blview or BrokenLiquid .glb file.");
     }
     Model m;
     m.units = {static_cast<UnitSystem>(in.count(3)), in.count(12), in.count(12)};

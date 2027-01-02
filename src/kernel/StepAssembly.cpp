@@ -1,20 +1,27 @@
 #include "kernel/StepAssembly.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
+#include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <NCollection_DataMap.hxx>
 #include <NCollection_Sequence.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Writer.hxx>
+#include <ShapeProcess.hxx>
 #include <Standard_Failure.hxx>
 #include <TCollection_AsciiString.hxx>
 #include <TDF_Tool.hxx>
 #include <TDataStd_Name.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
@@ -22,10 +29,12 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <map>
 #include <set>
+
 
 namespace bl::kernel {
 namespace {
@@ -125,6 +134,37 @@ private:
     std::set<std::string> m_open;                    // assemblies being read
 };
 
+bool sharesCorners(const TopoDS_Shape& shape) {
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+        NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> wireOf;
+        int wire = 0;
+        for (TopoDS_Iterator it(face.Current()); it.More(); it.Next()) {
+            ++wire;
+            for (TopExp_Explorer corner(it.Value(), TopAbs_VERTEX); corner.More(); corner.Next()) {
+                if (const int* other = wireOf.Seek(corner.Current()); !other) {
+                    wireOf.Bind(corner.Current(), wire);
+                } else if (*other != wire) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Thousands of flat faces, as the copper of a board has. Their edges are written in space only: a second
+// description of each in the plane of its faces says nothing new, and takes three quarters of the file.
+bool mostlyFlat(const std::vector<TopoDS_Shape>& shapes) {
+    size_t flat = 0, all = 0;
+    for (const TopoDS_Shape& shape : shapes) {
+        for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+            ++all;
+            flat += BRepAdaptor_Surface(TopoDS::Face(face.Current()), false).GetType() == GeomAbs_Plane;
+        }
+    }
+    return flat > 2'000 && 10 * flat > 9 * all;
+}
+
 void writeStep(const std::string& name, const std::vector<ExportPart>& parts, const std::vector<StepGroup>& groups,
                const std::filesystem::path& file, ExportResult& result) {
     Handle(TDocStd_Document) doc;
@@ -198,7 +238,17 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
     STEPCAFControl_Writer writer;
     writer.SetColorMode(true);
     writer.SetNameMode(true);
-    if (!writer.Transfer(doc, STEPControl_AsIs)) {
+    std::vector<TopoDS_Shape> all;
+    for (const ExportPart& part : parts) {
+        for (const ExportBody& body : part.bodies) {
+            all.push_back(body.shape);
+        }
+    }
+    splitCornersIfShared(writer, all);
+    DESTEP_Parameters how;
+    how.InitFromStatic();
+    how.WriteSurfaceCurMode = !mostlyFlat(all);
+    if (!writer.Transfer(doc, how, STEPControl_AsIs)) {
         result.error = "The assembly could not be converted to STEP.";
     } else if (writer.Write(toUtf8(file).c_str()) != IFSelect_RetDone) {
         result.error = "The STEP file could not be written.";
@@ -211,6 +261,13 @@ void writeStep(const std::string& name, const std::vector<ExportPart>& parts, co
 }
 
 } // namespace
+
+void splitCornersIfShared(STEPCAFControl_Writer& writer, const std::vector<TopoDS_Shape>& shapes) {
+    ShapeProcess::OperationsFlags steps;
+    steps.set(ShapeProcess::Operation::DirectFaces);
+    steps.set(ShapeProcess::Operation::SplitCommonVertex, std::ranges::any_of(shapes, sharesCorners));
+    writer.SetShapeProcessFlags(steps);
+}
 
 StepAssembly assemblyOf(const ImportResult& imported) {
     StepAssembly out;

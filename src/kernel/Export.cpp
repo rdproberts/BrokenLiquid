@@ -1,5 +1,7 @@
 #include "kernel/Export.h"
 
+#include "kernel/StepAssembly.h"
+
 #include "kernel/MeshMender.h"
 #include "kernel/Mesher.h"
 
@@ -146,6 +148,11 @@ void writeStep(const std::vector<ExportBody>& bodies, const std::filesystem::pat
     STEPCAFControl_Writer writer;
     writer.SetColorMode(true);
     writer.SetNameMode(true);
+    std::vector<TopoDS_Shape> shapes;
+    for (const ExportBody& body : bodies) {
+        shapes.push_back(body.shape);
+    }
+    splitCornersIfShared(writer, shapes);
     if (!writer.Transfer(doc, STEPControl_AsIs)) {
         result.error = "The bodies could not be converted to STEP.";
     } else if (writer.Write(toUtf8(file).c_str()) != IFSelect_RetDone) {

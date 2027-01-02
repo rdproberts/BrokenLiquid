@@ -30,6 +30,9 @@ and redirects are refused.
   Slide the plane along its normal. The offset is measured from the origin or the picked face.
   **Flip** changes the side kept. Orange shows the cut faces. Press Escape to close the tool.
 
+A `.glb` file that BrokenLiquid exported opens as well, such as a finished circuit board. It holds
+triangles and no exact faces, so there is nothing to measure and no section at a face.
+
 ## Build the static files
 
 Use PowerShell 7 on Windows with CMake, Python, Ninja and the desktop build's vcpkg cache.

@@ -27,6 +27,7 @@ const LayoutComparison& BoardDocument::comparison() const {
 void BoardDocument::show(Design design) {
     const LayoutChange change = changesBetween(m_design, design);
     m_design = std::move(design);
+    m_fit.clear();
     m_comparison.reset();
     if (m_form) {
         m_form->follow();
@@ -54,7 +55,14 @@ SolidDocument& BoardDocument::solid() {
 
 const QSet<QUuid>& BoardDocument::outside() const { return m_outside.follow(m_design); }
 
-QList<Finding> BoardDocument::problems() const { return m_drawn.findings + formFindings(m_design) + outsideFindings(m_design, outside()); }
+QList<Finding> BoardDocument::problems() const {
+    return m_drawn.findings + formFindings(m_design) + outsideFindings(m_design, outside()) + m_fit;
+}
+
+void BoardDocument::setFitFindings(QList<Finding> findings) {
+    m_fit = std::move(findings);
+    emit modelChanged();
+}
 
 const Continuity& BoardDocument::continuity() const { return continuity(m_design); }
 const Check& BoardDocument::check() const { return check(m_design); }

@@ -117,6 +117,8 @@ QColor mixed(const QColor& a, const QColor& b, double share) {
 
 } // namespace
 
+planar::Area printArea(const Figure& figure) { return hasNoWidth(figure) ? planar::Area{} : areaOf(figure); }
+
 QColor coveredCopper(const QColor& mask) {
     return mixed(mask, mask.lightnessF() > 0.7 ? QColor(Qt::black) : QColor(0xff, 0xf0, 0xc0), 0.14);
 }

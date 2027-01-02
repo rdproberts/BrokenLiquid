@@ -36,6 +36,7 @@ struct Design {
     Form form; // the outline and the keep-outs, as sketches
     Rules rules = startingRules();
     PartsSetup list; // what the parts list shows
+    QMap<std::pair<QUuid, QUuid>, QString> fits; // placement pairs ignored by the 3D check and why
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
     QMap<QString, std::shared_ptr<const Footprint>> footprints; // by name
     QMap<QString, std::shared_ptr<const LibraryPart>> parts;

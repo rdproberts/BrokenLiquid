@@ -166,7 +166,8 @@ ImportedAssembly importStepAssembly(const kernel::StepAssembly& step, const QStr
 namespace {
 
 struct Exported {
-    std::map<const doc::PartModel*, size_t> parts;
+    const PreparePart& prepare;
+    std::map<const doc::PartModel*, kernel::StepGroup::Use> parts;
     std::map<const AssemblyModel*, std::optional<size_t>> groups; // nothing: there is nothing in it to see
 };
 
@@ -191,28 +192,43 @@ kernel::StepGroup addExport(const AssemblyModel& model, const gp_Trsf& at, bool 
             }
             continue;
         }
-        const auto [it, fresh] = known.parts.try_emplace(c.part.get(), out.parts.size());
+        const auto [it, fresh] = known.parts.try_emplace(c.part.get());
         if (fresh) {
-            kernel::ExportPart part;
-            part.name = QFileInfo(c.file).completeBaseName().toStdString();
-            for (const doc::Body& b : c.part->bodies) {
-                if (b.visible && !b.shape.IsNull()) {
-                    part.bodies.push_back(doc::exportBodyOf(b, *c.part, detached));
+            const auto name = QFileInfo(c.file).completeBaseName().toStdString();
+            if (auto inside = known.prepare ? known.prepare(*c.part, out.parts) : std::nullopt) {
+                inside->name = name;
+                it->second = {true, out.groups.size(), {}, {}};
+                out.groups.push_back(std::move(*inside));
+            } else {
+                kernel::ExportPart part;
+                part.name = name;
+                for (const doc::Body& b : c.part->bodies) {
+                    if (b.visible && !b.shape.IsNull()) {
+                        part.bodies.push_back(doc::exportBodyOf(b, *c.part, detached));
+                    }
                 }
+                it->second = {false, out.parts.size(), {}, {}};
+                out.parts.push_back(std::move(part));
             }
-            out.parts.push_back(std::move(part));
         }
-        group.uses.push_back({false, it->second, c.name.toStdString(), local});
-        out.instances.push_back({it->second, c.name.toStdString(), here});
+        const auto& use = it->second;
+        group.uses.push_back({use.group, use.index, c.name.toStdString(), local});
+        if (use.group) {
+            for (const auto& child : out.groups[use.index].uses) {
+                out.instances.push_back({child.index, c.name.toStdString() + " " + child.name, here * child.at});
+            }
+        } else {
+            out.instances.push_back({use.index, c.name.toStdString(), here});
+        }
     }
     return group;
 }
 
 } // namespace
 
-AssemblyExport exportOf(const AssemblyModel& model, bool detached, bool exploded) {
+AssemblyExport exportOf(const AssemblyModel& model, bool detached, bool exploded, const PreparePart& prepare) {
     AssemblyExport out;
-    Exported known;
+    Exported known{prepare, {}, {}};
     kernel::StepGroup whole = addExport(model, gp_Trsf(), detached, exploded, known, out);
     out.groups.push_back(std::move(whole));
     return out;

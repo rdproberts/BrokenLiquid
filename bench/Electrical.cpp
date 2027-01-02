@@ -412,6 +412,26 @@ add("board.package-bodies", "3D bodies of 30 kinds of packages, on 500 places", 
     });
     r.check(placed.size() == 500 && placed[0].IsPartner(placed[30]), "The bodies are not shared");
 });
+add("board.step-finished", "STEP of a finished board with 500 parts", [](Run& r) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("board.step").toStdWString();
+    const auto design = bench::stepBoard500();
+    kernel::ExportResult result;
+    r.time([&] { result = board::exportBoard(design, path, kernel::ExportFormat::Step); });
+    r.check(result.ok && result.bodies == 501 && result.shapes < 501, "The plate or its repeated parts are missing");
+});
+
+add("board.step-copper", "STEP of a board with 50 parts and the copper of 2,000 tracks", [](Run& r) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("board.step").toStdWString();
+    const auto design = bench::solidBoard(50, 2'000);
+    kernel::ExportResult result;
+    r.time([&] { result = board::exportBoard(design, path, kernel::ExportFormat::Step, {.copper = true}); });
+    r.check(result.ok && result.bodies > 100, "The copper of the nets is missing");
+    const auto size = QFileInfo(QString::fromStdWString(path)).size() / 1'000'000;
+    r.check(size < 60, "The file has " + std::to_string(size) + " MB");
+});
+
 add("board.solid-open", "The 3D board of a file with 500 parts and 20,000 tracks, with its copper and print", [](Run& r) {
     QTemporaryDir dir;
     const auto path = dir.filePath("board.blpcb");

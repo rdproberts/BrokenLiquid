@@ -126,8 +126,8 @@ async function openModel(file) {
         if (typeof file === "string") {
             const url = new URL(file, location.href);
             if (url.origin !== location.origin || !/^https?:$/.test(url.protocol) ||
-                !/\.blview$/i.test(url.pathname) || url.username || url.password) {
-                throw Error("Choose a .blview address on this site.");
+                !/\.(blview|glb)$/i.test(url.pathname) || url.username || url.password) {
+                throw Error("Choose a .blview or .glb address on this site.");
             }
             name = decodeURIComponent(url.pathname.split("/").pop());
             const reply = await fetch(url, { mode: "same-origin", redirect: "error" });
@@ -144,6 +144,10 @@ async function openModel(file) {
         if (id !== request) return;
         const start = performance.now();
         model = viewer.open(new Uint8Array(data));
+        // Mesh triangles support axis cuts but do not carry analytic faces or edges.
+        const mesh = new DataView(data).getUint32(0, true) === 0x46546c67;
+        el("measure").hidden = mesh;
+        el("planes").lastElementChild.hidden = mesh;
         tree(model);
         el("filename").textContent = name;
         el("empty").hidden = true;
@@ -157,7 +161,7 @@ async function openModel(file) {
             console.info("First view", name, Math.round(performance.now() - start), "ms");
         }));
     } catch (error) {
-        if (id === request) message(error.message || "Cannot read this model. Choose a valid .blview file.");
+        if (id === request) message(error.message || "Choose a .blview or BrokenLiquid .glb file.");
     }
 }
 
