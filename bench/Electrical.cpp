@@ -265,6 +265,18 @@ add("board.nets", "Nets of a circuit with 2,000 parts after one edit", [](Run& r
             "The nets are not what they were");
 });
 
+add("board.circuit-check", "The electrical check of a circuit with 2,000 parts after one edit", [](Run& r) {
+    board::Design design = bench::CheckedCircuit(1000).design;
+    board::CircuitCheck check;
+    board::Drawn drawn = board::settle(design);
+    const bool right = check.follow(design, drawn).isEmpty();
+    design.circuit.pages[2].lines.removeFirst();
+    drawn = board::settle(design);
+    qsizetype found = 0;
+    r.time([&] { found = check.follow(design, drawn).size(); });
+    r.check(design.circuit.components.size() > 2000 && right && found > 0 && found < 4 && check.looked() < 4, "It found something else, or looked at all nets again");
+});
+
 add("board.rename-net", "Another name for a signal of a circuit with 2,000 parts, its places and what it joins", [](Run& r) {
     const bench::RenameTrial trial(2000);
     board::Design next = trial.before;

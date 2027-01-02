@@ -28,7 +28,6 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
-#include <array>
 
 namespace bl::ui {
 using namespace electrical;
@@ -350,10 +349,7 @@ bool SymbolEditor::editPin(electrical::Pin& p) {
     QFormLayout form(&dialog);
     QLineEdit number(p.number), label(p.name);
     QComboBox kinds, side;
-    const std::array<QString, kPinKinds> kindNames{tr("Not said"), tr("Passive"), tr("Input"), tr("Output"), tr("Both ways"), tr("Tri-state"),
-                                                   tr("Open collector"), tr("Open emitter"), tr("Takes power"), tr("Gives power"), tr("Ground"),
-                                                   tr("Not connected")};
-    for (const QString& kind : kindNames) kinds.addItem(kind);
+    for (int kind = 0; kind < kPinKinds; ++kind) kinds.addItem(electrical::titleOf(electrical::PinKind(kind)));
     kinds.setCurrentIndex(int(p.kind));
     side.addItems({tr("Left"), tr("Right"), tr("Top"), tr("Bottom")});
     side.setCurrentIndex(int(p.side));

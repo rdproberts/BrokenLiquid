@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+
 #include <optional>
 #include <string_view>
 
@@ -25,5 +27,6 @@ inline constexpr int kPinKinds = 12;
 // The word files and tables use, such as "power-input".
 std::string_view keyOf(PinKind kind);
 std::optional<PinKind> pinKind(std::string_view key);
+QString titleOf(PinKind kind); // "Takes power", for people
 
 } // namespace bl::electrical

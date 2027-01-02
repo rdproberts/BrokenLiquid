@@ -80,6 +80,9 @@ json settingsJson(const Design& design) {
     if (!fits.empty()) {
         out["fits"] = std::move(fits);
     }
+    if (json rules = toJson(design.circuitRules); !rules.empty()) {
+        out["circuitCheck"] = std::move(rules);
+    }
     return out;
 }
 
@@ -94,6 +97,9 @@ void readSettings(const json& j, Design& design) {
     }
     if (j.contains("list")) {
         design.list = partsSetupFrom(j.at("list"));
+    }
+    if (j.contains("circuitCheck")) {
+        design.circuitRules = circuitRulesFrom(j.at("circuitCheck"));
     }
     if (j.contains("fits")) {
         for (const auto& fit : j.at("fits")) {

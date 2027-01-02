@@ -531,6 +531,7 @@ void defineBoard(py::module_& m) {
 
     defineParts(cls, page, component);
     defineNets(m, cls, page);
+    defineCircuitCheck(m, cls);
     defineOutput(m, cls, page);
     defineLayout(m, cls);
     defineBoardForm(m, cls);

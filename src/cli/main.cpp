@@ -73,6 +73,9 @@ const char* const kHelp = R"(BrokenLiquid from the command line
   blcli check-board <design.blpcb> [--clearance mm] [--housing file]
                                 Whether placed parts run into each other or into a housing, which
                                 stands in board coordinates. Exit code 3: something was found
+  blcli check-circuit <design.blpcb> [--errors]
+                                What is joined or open in a circuit that should not be.
+                                --errors: without warnings. Exit code 3: something was found
   blcli check-library <folder|design.blpcb> [component]
                                 Check components with their symbols, footprints and bodies.
                                 Exit code 3: something was found
@@ -683,8 +686,11 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption height(QStringLiteral("min-height"), {}, QStringLiteral("mm"), QStringLiteral("0"));
     const QCommandLineOption clearance(QStringLiteral("clearance"), {}, QStringLiteral("mm"), QStringLiteral("0"));
     const QCommandLineOption housing(QStringLiteral("housing"), {}, QStringLiteral("file"));
+    const QCommandLineOption errors(QStringLiteral("errors"));
     if (verb == QLatin1String("convert")) {
         cli.addOptions({quality, tolerance, param, text, pages, colour, plate, copper, bare, height});
+    } else if (verb == QLatin1String("check-circuit")) {
+        cli.addOption(errors);
     } else if (verb == QLatin1String("check-board")) {
         cli.addOptions({clearance, housing});
     } else if (verb == QLatin1String("drawing")) {
@@ -710,6 +716,20 @@ int main(int argc, char* argv[]) {
     }
     if (!QFileInfo::exists(files.front())) {
         return failed(QStringLiteral("%1 does not exist.").arg(QDir::toNativeSeparators(files.front())));
+    }
+    if (verb == QLatin1String("check-circuit")) {
+        bl::python::HeadlessHost host;
+        QString error;
+        const auto* board = qobject_cast<bl::board::BoardDocument*>(host.open(files.front(), &error));
+        if (!board) return failed(error.isEmpty() ? QStringLiteral("Choose a board design.") : error);
+        QList<bl::board::CircuitFinding> found = board->circuitFindings();
+        const bool only = cli.isSet(errors);
+        found.removeIf([only](const auto& f) { return !f.ignored.isEmpty() || (only && f.weight != bl::board::FindingWeight::Error); });
+        for (const auto& f : std::as_const(found)) {
+            print(QStringLiteral("%1 | %2 | %3\n").arg(QString::fromLatin1(bl::board::keyOf(f.weight)), QString::fromLatin1(bl::board::keyOf(f.fault)), f.text));
+        }
+        print(bl::board::summaryOf(found) + QLatin1Char('\n'));
+        return found.isEmpty() ? 0 : 3;
     }
     if (verb == QLatin1String("check-board")) {
         bool ok = false;

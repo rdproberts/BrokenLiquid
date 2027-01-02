@@ -123,7 +123,33 @@ void SchematicView::revealItem(const QUuid& item) {
         if (electrical::idsOn(p).contains(item)) {
             showPage(p.id);
             setSelection({item});
+            bring(p, item);
             return;
+        }
+    }
+}
+
+// Into the middle, when one looks at a part of the page that it is not in.
+void SchematicView::bring(const board::Page& page, const QUuid& item) {
+    std::optional<planar::Point> at;
+    const auto look = [&](const auto& list, auto&& place) {
+        for (const auto& one : list) {
+            if (one.id == item) {
+                at = place(one);
+            }
+        }
+    };
+    look(page.symbols, [](const auto& s) { return s.pose.at; });
+    look(page.supplies, [](const auto& s) { return s.pose.at; });
+    look(page.lines, [](const auto& l) { return planar::Point{(l.from.x + l.to.x) / 2, (l.from.y + l.to.y) / 2}; });
+    for (const auto* list : {&page.labels}) look(*list, [](const auto& l) { return l.at; });
+    look(page.junctions, [](const auto& j) { return j.at; });
+    look(page.openMarks, [](const auto& m) { return m.at; });
+    look(page.uses, [](const auto& u) { return u.at + u.size; });
+    if (at) {
+        const drawing::P2 place{planar::toMm(at->x), planar::toMm(at->y)};
+        if (!QRectF(rect()).adjusted(40, 40, -40, -60).contains(toPixel(place))) {
+            lookAt(place, zoom());
         }
     }
 }
