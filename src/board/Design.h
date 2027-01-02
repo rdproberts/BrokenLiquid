@@ -5,6 +5,7 @@
 // share what has not changed.
 
 #include "board/Circuit.h"
+#include "board/CircuitRules.h"
 #include "board/Form.h"
 #include "board/Layout.h"
 #include "board/PartsSetup.h"
@@ -35,6 +36,7 @@ struct Design {
     Layout layout;
     Form form; // the outline and the keep-outs, as sketches
     Rules rules = startingRules();
+    CircuitRules circuitRules; // of the electrical check
     PartsSetup list; // what the parts list shows
     QMap<std::pair<QUuid, QUuid>, QString> fits; // placement pairs ignored by the 3D check and why
     std::shared_ptr<const electrical::SymbolSet> symbols = std::make_shared<const electrical::SymbolSet>();
@@ -57,6 +59,8 @@ struct Drawn {
     QHash<QUuid, QUuid> replaced;
     QList<Finding> findings;
     QMultiHash<QUuid, QUuid> wireNets;
+    std::vector<DrawnName> names;
+    std::vector<BusGap> gaps;
 };
 // Works out the nets of a changed design (see connect()) and takes them into its circuit. What is on the board stays as it is: it
 // holds on to what it had from the circuit (Taken.h), and an update brings it up to date (LayoutUpdate.h). The form is worked out too.

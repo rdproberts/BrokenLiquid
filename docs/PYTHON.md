@@ -975,6 +975,7 @@ A dimension, callout, note, table or mark on a sheet.
 A circuit board document. A preview: its file format may still change.
 
 - `areas`
+- `check_weights`: How much each kind of finding weighs in this design: "off", "warning" or "error".
 - `components`
 - `copper_layers`: From the top: "top-copper", "inner-1", ..., "bottom-copper".
 - `doubled_references`: References that several components have.
@@ -1013,6 +1014,7 @@ A circuit board document. A preview: its file format may still change.
 - `area(net | None, outline=None, *, layer='top-copper', from_edge=None, cuts: list[object]=[], distance=0.0, narrowest=0.2, pads='spokes', holes='spokes', vias='solid', spokes=4, spoke_width=0.3, spoke_gap=0.3, spoke_angle=0.0, fewest_spokes=2, islands='remove', order=0) -> BoardArea`: Adds an area of copper to a layer. Either outline: its corners (x, y) in mm, where a corner given as ((x, y), (x, y)) begins an arc that goes through the second place; or from_edge: it goes along with the edge of the board, that far inside it. cuts: outlines of pieces to leave free. The rest are the properties of BoardArea with these names. Call fill_copper() when the board is as you want it: until then the area joins nothing.
 - `arrange_labels(*, height=1.0, thickness=0.15, angle=0.0, values=True) -> tuple[int, list[str]]`: Puts the references of all parts that are not locked, and their values, beside them: turned the same way, off pads, holes, parts and each other. Returns how many labels that are, and the references of the parts for which there is no room and that stay as they were.
 - `check_3d(clearance=0.0, housing=None) -> list`: Checks parts against each other and an optional housing file (part or STEP, in board coordinates), which the plate must not run into either. Returns dicts with first and second (placed parts; None for the plate and the housing), gap in mm, shared volume in cubic mm, text and reason. Only pairs without a reason enter problems. Editing clears these findings.
+- `check_circuit(*, ignored=False) -> list[CircuitFinding]`: What is joined in the circuit that should not be, and open that should not be: a list of CircuitFinding, empty when all is well. ignored: with those somebody has given a reason for.
 - `compare_with_schematic() -> list[LayoutDifference]`: What the circuit and the layout say differently, as a list; empty when they have the same components on the same nets. Changes nothing.
 - `component(reference) -> BoardComponent`
 - `export(path, quality="", tolerance=None, *, parts=True, copper=False, plated=True, min_height=0.0) -> dict`: Writes the finished board to STEP, GLB, STL or 3MF. Returns a dict with path, bodies, shapes and triangles. parts=False leaves off the components. min_height omits those shorter than this many mm. copper adds thin solids by net and layer. plated keeps the STEP finish of plated bores.
@@ -1030,15 +1032,18 @@ A circuit board document. A preview: its file format may still change.
 - `page(which) -> BoardPage`: A page by its number, from 1, or by its name.
 - `parts_list(*, grouped=True) -> list`: The rows of the parts list as dictionaries: "references", "quantity", "value", "part_number", "maker", "alternatives", "footprint", "description", "component", "do_not_fit", and "components", which can be given to set_parts(). Parts that are the same stand in one row: "100n" and "0.1 µF" are. They are sorted by kind and size. grouped=False: a row for each component.
 - `parts_list_problems() -> list[str]`: What to look at before parts are bought, in words: one part number for different things, or rows that look the same.
+- `pin_rule(one, other) -> str`: Whether two kinds of pin may be on one net: "off" (they may), "warning" or "error". Kinds are those of symbols, such as "output" and "power-input".
 - `place(reference, at, *, angle=0.0, side='top') -> PlacedPart`: Puts a component on the board, or moves it there. angle: degrees, counter-clockwise as seen from above. On the bottom it is mirrored left to right before it is turned.
 - `placement(reference) -> PlacedPart`
 - `rename_bus(name, to, *, join=False, preview=False) -> list`: The same for all signals of a bus: to is a name with as many signals, or another stem ("Q" for D[0..7]).
 - `rename_net(name, to, *, join=False, preview=False) -> list`: Gives a net another name wherever it is written, and returns these places: (page, kind, before, now). It stays the same net, with its tracks and its class. A net without a name of its own gets a label. Raises an error when another net has that name, unless join=True. preview: only says what would change.
 - `restore_fit(first: PlacedPart, second: PlacedPart)`: Removes an exception for two placed parts.
 - `save_to_library(name, library=None, *, replace=False) -> bool`: Copies a saved component to a library (None for your own). Returns False if unchanged. Replacing different content requires replace=True.
+- `set_check_weight(kind, weight)`
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
 - `set_outline(source=None) -> Sketch`: Gives the board another outline and returns its sketch. source: a sketch or a flat face of a part, a list of corners (x, y) in mm, the path of a DXF file or of a board file, whose keep-outs come along; None: an empty sketch to draw in. Holes at the same place keep their names.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
+- `set_pin_rule(one, other, weight)`
 - `set_rectangle(width, height, *, radius=0.0, hole=0.0, inset=None) -> Sketch`: Gives the board a rectangle as its outline, its lower left corner at (0, 0), and returns the sketch, all dimensioned. radius: of the corners; hole: the diameter of a hole in each corner, inset mm from both edges.
 - `tooling_hole(at, diameter)`: Adds a hole without copper to the sketch of the outline.
 - `track(net, points: list[object], *, layer='top-copper', width=None, over=None, style='direct', diagonal_first=False, check=True, stop=False, replace=False) -> list[BoardTrack]`: Draws a track through the places given and returns its pieces. style: "direct", straight from each to the next; "45", in two pieces at 45 degrees, diagonal_first or last; "rounded", the same with round corners. With two places and over, a third place on the way, it is an arc. Without a width it has the usual one of its net's class on the layer. Raises an error where it would break a rule; stop=True: ends there instead; check=False: is drawn all the same, and marked. replace=True: takes the old way between the two ends out, if that has no branches.
@@ -1227,6 +1232,22 @@ A hole with copper in it that joins all layers.
 
 A circuit taken from a page with BoardPage.copied(), complete with symbols, footprints and the pages of its blocks.
 
+
+### CircuitFinding
+
+Something the electrical check has found, as it was then.
+
+- `help`: What to do about it.
+- `ignored`: Why it may stay. Empty: it counts.
+- `kind`: pins-clash, supplies-meet, supply-open, input-open, mark-in-use, piece-missing, reference, one-pin, pin-open, names-alike, bus-gap, no-symbol, no-footprint, no-value or drawing.
+- `net`: The name of the net it is about, or None.
+- `page`: Where to look, or None.
+- `pins`: The pins it is about, as (reference, number). The number is empty when it is about the part.
+- `text`
+- `weight`: "error" or "warning".
+- `count_again()`: Undoes ignore().
+- `ignore(reason)`: Takes it out of the count, in this design and its file. It comes back when it gets worse, such as a third output on the net.
+- `mark_open()`: Marks the open pin it is about as not connected.
 
 ### ComponentPattern
 

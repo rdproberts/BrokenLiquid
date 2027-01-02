@@ -36,6 +36,7 @@
 #include "electrical/HarnessText.h"
 #include "bench/CanvasFixture.h"
 #include "bench/CircuitFixture.h"
+#include "bench/CheckFixture.h"
 #include "bench/NetFixture.h"
 #include "bench/ConnectorFixture.h"
 #include "bench/PlugFixture.h"

@@ -65,6 +65,23 @@ round their cores, splices as dots. A wire that goes on at another page says whe
 - **Draw Wire** and **Delete Wire** change the project itself, like a row in the table.
 - **Export** writes a PDF with links and text you can search, or SVG and DXF files.
 
+## Check a circuit (Preview)
+
+[Check Circuit](command:board.check) lists what is joined or open and should not be, beside the
+page of the circuit: two outputs on one wire, a supply pin nothing feeds, an open input, a name
+with a slip in it, a part without a value, and more. The list follows every change.
+
+- Click a line to go there. Below the list stands what to do about it.
+- A pin that stays open on purpose gets a mark: **Mark as Not Connected**.
+- **Ignore** keeps a line out of the count. Give the reason; it is saved in the file, and **Show
+  ignored** brings it back into sight. When the same place gets worse, it counts again.
+- **Rules** sets what is looked for, whether it is an error or a warning, and which kinds of pin
+  may meet. What a pin does is set in its symbol.
+
+A supply counts as fed by the output of a regulator, by a battery, and by any connector it is on,
+since it may come in there. Fuses, coils, diodes, transistors, switches, jumpers and resistors of up
+to 10 ohms let it through. Is yours fed in another way? Ignore the line and say how.
+
 ## Wiring files (Preview)
 
 In a wiring project, choose **Wiring Files** under the connection table. Import recognises

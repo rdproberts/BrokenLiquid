@@ -3,6 +3,7 @@
 // An open board design: named, undoable changes, and its nets worked out after each.
 
 #include "board/Check.h"
+#include "board/CircuitCheck.h"
 #include "board/FormDocument.h"
 #include "board/Parts.h"
 #include "doc/DocumentBase.h"
@@ -30,6 +31,8 @@ public:
     // What came out with the nets: pins with nothing on them, and what is drawn but cannot mean anything.
     const Drawn& drawn() const { return m_drawn; }
     void setFitFindings(QList<Finding> findings);
+    // What the electrical check finds in the circuit. Brought up to date when it is asked for, and not while something is dragged.
+    const QList<CircuitFinding>& circuitFindings() const;
     // Which copper of the layout touches, and what is still open. Brought up to date when it is asked for.
     const Continuity& continuity() const;
     const Check& check() const; // what may lie where, likewise
@@ -98,6 +101,7 @@ private:
     std::optional<Design> m_before;
     mutable Continuity m_continuity;
     mutable Check m_check;
+    mutable CircuitCheck m_circuitCheck;
     mutable Outside m_outside;
     mutable std::shared_ptr<const LayoutComparison> m_comparison; // null: not since the last change
     FormDocument* m_form = nullptr; // a child, once somebody asks for it

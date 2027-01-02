@@ -3,6 +3,7 @@
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
 #include "ui/ViewHud.h"
+#include "ui/board/CircuitPanel.h"
 #include "ui/board/LayoutPanel.h"
 #include "ui/board/SchematicView.h"
 #include "ui/board/SolidPage.h"
@@ -14,7 +15,8 @@
 namespace bl::ui {
 
 BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
-    : QWidget(parent), m_schematic(new SchematicView(document, this)), m_layout(new LayoutView(document, this)), m_stack(new QStackedWidget(this)) {
+    : QWidget(parent), m_schematic(new SchematicView(document, this)), m_layout(new LayoutView(document, this)),
+      m_check(new CircuitPanel(document, this)), m_stack(new QStackedWidget(this)) {
     setObjectName(QStringLiteral("BoardPage"));
     setFocusProxy(m_schematic);
     auto* layout = new QVBoxLayout(this);
@@ -27,7 +29,15 @@ BoardPage::BoardPage(board::BoardDocument* document, QWidget* parent)
     beside->setStretchFactor(0, 1);
     beside->setStretchFactor(1, 0);
     beside->setSizes({900, 290});
-    m_stack->addWidget(m_schematic);
+    auto* circuit = new QSplitter(m_stack);
+    circuit->setChildrenCollapsible(false);
+    circuit->addWidget(m_schematic);
+    circuit->addWidget(m_check);
+    circuit->setStretchFactor(0, 1);
+    circuit->setStretchFactor(1, 0);
+    circuit->setSizes({850, 340});
+    m_check->hide();
+    m_stack->addWidget(circuit);
     m_stack->addWidget(beside);
     connect(m_schematic, &SchematicView::layoutRequested, this, [this] { showLayout(true); });
     connect(m_layout, &LayoutView::pageRequested, this, &BoardPage::showPage);

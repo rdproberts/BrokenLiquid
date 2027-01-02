@@ -64,6 +64,8 @@ void BoardDocument::setFitFindings(QList<Finding> findings) {
     emit modelChanged();
 }
 
+const QList<CircuitFinding>& BoardDocument::circuitFindings() const { return m_circuitCheck.follow(committed(), m_drawn); }
+
 const Continuity& BoardDocument::continuity() const { return continuity(m_design); }
 const Check& BoardDocument::check() const { return check(m_design); }
 

@@ -10,7 +10,7 @@
       "pinNames": false,
       "pins": [
         {"at":[-5.08,0],"kind":"power-output","length":4.699,"name":"+","number":"1","side":"left"},
-        {"at":[5.08,0],"kind":"ground","length":4.826,"name":"-","number":"2","side":"right"}
+        {"at":[5.08,0],"kind":"passive","length":4.826,"name":"-","number":"2","side":"right"}
       ],
       "iec": [
         {"line":[[-0.381,-2.032],[-0.381,2.032]]},

@@ -29,6 +29,7 @@ signals:
     void solidRequested();  // and this one behind that
 
 private:
+    void bring(const board::Page& page, const QUuid& item);
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;

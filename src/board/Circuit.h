@@ -9,6 +9,7 @@
 #include <QHash>
 
 #include <optional>
+#include <vector>
 
 namespace bl::board {
 
@@ -100,8 +101,24 @@ struct OpenPin {
     bool marked = false; // as "not connected"
 };
 struct Finding { // something drawn that cannot mean anything
+    enum Kind { Unclear, MarkInUse, SuppliesMeet, NoSymbol }; // of those the electrical check lists apart
     QUuid item;
     QString text;
+    Kind kind = Unclear;
+};
+// A name as it stands on the pages, for the electrical check: once for each signal, and once for a block used several times.
+struct DrawnName {
+    QUuid net;   // null: a signal of a bus that no wire takes
+    QUuid item;  // the first label or supply that says it
+    QUuid block; // it stands in
+    QString signal;
+    int times = 1; // it is written
+    std::optional<electrical::PinKind> supply; // of a supply or a ground: what its symbol's pin is
+};
+struct BusGap { // signals of a bus that no wire takes
+    QUuid item; // the label of the bus
+    QString bus;
+    QStringList missing;
 };
 struct Connections {
     QList<Net> nets;
@@ -109,6 +126,8 @@ struct Connections {
     QHash<QUuid, QUuid> replaced; // nets that are gone, and the one that has most of their pins now (null: none has)
     QList<Finding> findings;
     QMultiHash<QUuid, QUuid> wireNets; // a line may stand for several instances of one block
+    std::vector<DrawnName> names;
+    std::vector<BusGap> gaps;
 };
 
 // Works out what is connected with what: the same for the same drawing, whatever was there before. Only ids and the

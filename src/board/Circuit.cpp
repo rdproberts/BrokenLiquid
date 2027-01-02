@@ -17,6 +17,7 @@ namespace {
 using electrical::BlockUse;
 using electrical::Joints;
 using electrical::Label;
+using electrical::PinKind;
 using electrical::PlacedSymbol;
 
 constexpr int kMostInstances = 10'000; // of blocks in blocks
@@ -36,6 +37,8 @@ struct Name {
     NameScope scope;
     QString signal, drawn; // as it stands on the page; `drawn` can be the name of a bus
     QUuid item; // where it was met first
+    int times = 1; // it is written
+    PinKind kind = PinKind::PowerInput; // of a supply: what the pin of its symbol is
 };
 
 struct FoundMark {
@@ -82,6 +85,7 @@ public:
         nameNets();
         findFaults();
         keepIds();
+        listNames();
         for (const auto& [line, piece] : m_lines) {
             const int net = m_group[root(piece)];
             if (net >= 0) m_out.wireNets.insert(line, m_out.nets[net].id);
@@ -110,7 +114,7 @@ private:
         a = root(a), b = root(b);
         m_up[std::max(a, b)] = std::min(a, b);
     }
-    void find(const QUuid& item, const QString& text) { m_out.findings.append({item, text}); }
+    void find(const QUuid& item, const QString& text, Finding::Kind kind = Finding::Unclear) { m_out.findings.append({item, text, kind}); }
     int netAt(int node) { return m_group[root(node)]; } // once they are collected: its place in the list, or -1
 
     void prepare() {
@@ -144,7 +148,10 @@ private:
                 name.depth = 2 * static_cast<int>(m_instances[in].path.size()) + (scope.page >= 0);
                 name.text = m_instances[in].name + (scope.page < 0 ? QString() : m_scopes.pageName(scope.page) + QLatin1Char('/')) + signal;
             }
+            m_nameAt.insert(*it, static_cast<int>(m_names.size()));
             m_names.push_back(std::move(name));
+        } else {
+            ++m_names[m_nameAt.value(*it)].times;
         }
         return *it;
     }
@@ -197,7 +204,8 @@ private:
             if (first && pins.empty()) {
                 find(page.symbols[s].id, QObject::tr("The symbol of %1 is missing, or has no unit %2")
                                              .arg(component.reference)
-                                             .arg(page.symbols[s].unit));
+                                             .arg(page.symbols[s].unit),
+                     Finding::NoSymbol);
             }
             for (std::size_t p = 0; p < pins.size(); ++p) {
                 const int at = base + joints.pins[s][p];
@@ -219,6 +227,9 @@ private:
             auto& own = onBus[piece].emplace_back(item, std::vector<int>()).second;
             for (const QString& signal : electrical::signalsOf(text)) {
                 own.push_back(named(scope, scopeOf(signal), signal, item, text));
+            }
+            if (first && scope == instance) { // a label, and not the box of a block
+                m_busNames.push_back({item, text, own});
             }
         };
         for (int i = 0; i < page.labels.size(); ++i) {
@@ -243,7 +254,12 @@ private:
         for (int i = 0; i < page.supplies.size(); ++i) {
             m_called.push_back(base + joints.supplies[i]);
             const electrical::Supply& supply = page.supplies[i];
+            const int known = static_cast<int>(m_names.size());
             join(named(-1, {.supply = true}, supply.name, supply.id, supply.name), m_called.back());
+            if (static_cast<int>(m_names.size()) > known) {
+                const auto pins = m_source.pins(supply.symbol, 1);
+                m_names.back().kind = pins.empty() ? PinKind::PowerInput : pins.front().kind;
+            }
         }
         for (int piece : joints.openMarks) {
             m_marks.push_back(base + piece);
@@ -407,7 +423,8 @@ private:
                 const FoundPin& pin = m_found[mark.pin];
                 const QString name = m_out.nets[net].given ? QObject::tr("to %1").arg(m_out.nets[net].name) : QObject::tr("to a wire");
                 find(mark.item, QObject::tr("Pin %1 of %2 is marked as not connected, and is connected %3")
-                                    .arg(pin.number, m_circuit.components[pin.component].reference, name));
+                                    .arg(pin.number, m_circuit.components[pin.component].reference, name),
+                     Finding::MarkInUse);
             }
         }
         for (const Tap& tap : m_taps) {
@@ -460,9 +477,42 @@ private:
             if (nets > 1 && first->drawn != first->signal && other->drawn != other->signal) {
                 find(other->item, QObject::tr("One bus has two names, %1 and %2. Its nets are called as in %1").arg(first->drawn, other->drawn));
             } else if (first->depth < 0 && other->depth < 0) {
-                find(other->item, QObject::tr("The supplies %1 and %2 are connected. The net is called %1").arg(first->signal, other->signal));
+                find(other->item, QObject::tr("The supplies %1 and %2 are connected. The net is called %1").arg(first->signal, other->signal),
+                     Finding::SuppliesMeet);
             } else {
                 find(other->item, QObject::tr("One net has two names, %1 and %2. It is called %1").arg(first->signal, other->signal));
+            }
+        }
+    }
+
+    // For the electrical check, once the nets have their ids.
+    void listNames() {
+        QSet<std::pair<QUuid, QString>> seen; // a block used twice says the same twice
+        for (const Name& name : m_names) {
+            const QUuid block = name.instance < 0 ? QUuid() : m_blocks[name.instance];
+            const QString key = QString::number(name.scope.supply ? -2 : name.scope.page) + QLatin1Char(' ') + name.signal;
+            if (seen.contains({block, key})) {
+                continue;
+            }
+            seen.insert({block, key});
+            const int net = netAt(name.node);
+            m_out.names.push_back({net < 0 ? QUuid() : m_out.nets[net].id, name.item, block, name.signal, name.times,
+                                   name.scope.supply ? std::optional(name.kind) : std::nullopt});
+        }
+        QSet<int> told; // the same bus has a label on each of its pages
+        for (const BusName& bus : m_busNames) {
+            BusGap gap{bus.item, bus.text, {}};
+            bool isNew = false;
+            const QStringList signalNames = electrical::signalsOf(bus.text);
+            for (std::size_t i = 0; i < bus.nodes.size(); ++i) {
+                if (netAt(bus.nodes[i]) < 0) {
+                    gap.missing << signalNames.at(static_cast<qsizetype>(i));
+                    isNew |= !told.contains(root(bus.nodes[i]));
+                    told.insert(root(bus.nodes[i]));
+                }
+            }
+            if (isNew) {
+                m_out.gaps.push_back(std::move(gap));
             }
         }
     }
@@ -592,6 +642,13 @@ private:
     std::vector<int> m_called; // pieces with a label or a supply
     std::vector<int> m_marks, m_group;
     std::vector<Name> m_names;
+    QHash<int, int> m_nameAt; // by node
+    struct BusName {
+        QUuid item;
+        QString text;
+        std::vector<int> nodes; // of its signals
+    };
+    std::vector<BusName> m_busNames;
     std::vector<const Name*> m_best; // by net: the name it has
     std::vector<FoundPin> m_found;
     std::vector<FoundMark> m_openMarks;

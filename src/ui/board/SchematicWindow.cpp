@@ -116,6 +116,7 @@ void MainWindow::registerSchematic() {
     command("board.joinWires", tr("Join Wires"), "schematic-wire", {}, tr("Join two pieces into one straight wire"), [=] { changeWire(false); });
     registerParts();
     registerNets();
+    registerCircuitCheck();
     registerLayout();
 }
 
@@ -151,6 +152,7 @@ void MainWindow::updateBoardCommands() {
     updatePartsCommands();
     updateLayoutCommands();
     updateNetCommands();
+    updateCircuitCheck();
     // Only somebody who has turned the preview on, or has a board, finds them.
     const bool offered = d || m_registry->action(QStringLiteral("file.new.board"))->isVisible();
     for (const QString& id : std::as_const(m_boardCommands)) {
@@ -169,6 +171,7 @@ void MainWindow::connectBoard(DocumentView* view) {
     connect(schematic, &SheetCanvas::contextMenuRequested, this, &MainWindow::showBoardMenu);
     connect(schematic, &SheetCanvas::sheetMenuRequested, this, &MainWindow::showBoardTabMenu);
     connect(schematic, &SchematicView::pageShown, m_boardTree, &BoardTreePanel::select);
+    connectCircuitCheck(view);
     connectLayout(view);
 }
 

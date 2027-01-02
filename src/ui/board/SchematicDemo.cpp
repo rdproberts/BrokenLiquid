@@ -37,6 +37,10 @@ void MainWindow::runSchematicDemo(const QString& demo) {
         runNetDemo(demo);
         return;
     }
+    if (demo.startsWith(QLatin1String("schematic-check"))) {
+        runCheckDemo(demo);
+        return;
+    }
     if (demo.startsWith(QLatin1String("schematic-output"))) {
         runOutputDemo(demo);
         return;

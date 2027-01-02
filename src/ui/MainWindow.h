@@ -409,6 +409,10 @@ private:
     void renameSelectedNet();
     bool editNetName(const QUuid& item, QUuid net = {});
     void runNetDemo(const QString& demo);
+    void registerCircuitCheck(); // these are in board/CheckWindow.cpp
+    void connectCircuitCheck(DocumentView* view);
+    void updateCircuitCheck();
+    void runCheckDemo(const QString& demo);
     LayoutView* activeLayout(); // these are in board/LayoutWindow.cpp. Null: no layout is shown
     void registerLayout();
     void connectLayout(DocumentView* view);

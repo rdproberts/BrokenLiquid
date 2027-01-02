@@ -1317,7 +1317,7 @@ void MainWindow::buildMenus() {
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
     addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
-    addAll(tools, {"electrical.symbol", "board.importParts", "board.libraryReview", "route.cuts", nullptr, "tools.options"});
+    addAll(tools, {"electrical.symbol", "board.check", "board.importParts", "board.libraryReview", "route.cuts", nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QMenu* tutorials = new QMenu(tr("Tutorials"), help);
@@ -1502,7 +1502,7 @@ void MainWindow::buildCommandBar() {
     m_boardTab = m_commandBar->addTab(tr("Circuit (Preview)"));
     m_commandBar->addGroup(m_boardTab, {"board.layout", "board.update", "board.compare", "board.libraryReview"});
     m_commandBar->addGroup(m_boardTab, {"board.place", "board.wire", "board.splitWire", "board.joinWires", "electrical.symbol", "board.footprint", "board.importParts"});
-    m_commandBar->addGroup(m_boardTab, {"board.label", "board.supply", "board.ground", "board.noConnect", "board.renameNet", "board.supplies"});
+    m_commandBar->addGroup(m_boardTab, {"board.label", "board.supply", "board.ground", "board.noConnect", "board.renameNet", "board.supplies", "board.check"});
     m_commandBar->addGroup(m_boardTab, {"board.bus", "board.joinBus"});
     m_commandBar->addGroup(m_boardTab, {"board.turn", "board.mirror", "board.edit"});
     m_commandBar->addGroup(m_boardTab, {"board.parts", "board.numbers", "board.unit.next", "board.unit.swap", "board.parts.place"});

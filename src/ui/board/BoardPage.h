@@ -13,6 +13,7 @@ class BoardDocument;
 
 namespace bl::ui {
 
+class CircuitPanel;
 class CommandRegistry;
 class DocumentView;
 class LayoutView;
@@ -20,7 +21,7 @@ class SchematicView;
 class SheetCanvas;
 class SolidPage;
 
-// The middle of a circuit board's tab: the pages of its circuit, its layout with a panel beside it, the board in three
+// The middle of a circuit board's tab: the pages of its circuit, with what the electrical check finds beside them, its layout with a panel beside it, the board in three
 // dimensions, or its outline and keep-outs while one of them is open in the sketch editor.
 class BoardPage : public QWidget {
     Q_OBJECT
@@ -31,6 +32,7 @@ public:
     LayoutView* layout() const { return m_layout; }
     SheetCanvas* canvas() const; // the one shown, or the pages of the circuit
     bool showsLayout() const;
+    CircuitPanel* circuitPanel() const { return m_check; } // hidden until somebody asks for it
 
     QWidget* shown() const; // without what stands beside it
 
@@ -57,6 +59,7 @@ signals:
 private:
     SchematicView* m_schematic;
     LayoutView* m_layout;
+    CircuitPanel* m_check;
     QStackedWidget* m_stack;
     DocumentView* m_sketches = nullptr;
     SolidPage* m_solid = nullptr;

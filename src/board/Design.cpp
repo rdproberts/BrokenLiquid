@@ -55,7 +55,7 @@ bool sameInput(const Design& a, const Design& b) {
         });
     };
     return a.units == b.units && a.drafting == b.drafting && a.layout == b.layout && a.form == b.form && a.rules == b.rules && a.circuit.classes == b.circuit.classes &&
-           a.circuit.numbering == b.circuit.numbering && a.list == b.list && a.fits == b.fits &&
+           a.circuit.numbering == b.circuit.numbering && a.list == b.list && a.fits == b.fits && a.circuitRules == b.circuitRules &&
            sameCircuit(a, b) && same(a.footprints, b.footprints) && same(a.parts, b.parts) && a.models == b.models;
 }
 
@@ -81,7 +81,8 @@ Drawn settle(Design& design) {
     takeNew(design);
     followForm(design);
     resolveMarks(design);
-    return {std::move(made.open), std::move(made.replaced), std::move(made.findings), std::move(made.wireNets)};
+    return {std::move(made.open), std::move(made.replaced), std::move(made.findings), std::move(made.wireNets),
+            std::move(made.names), std::move(made.gaps)};
 }
 
 bool deletePage(Circuit& circuit, const QUuid& page) {
