@@ -188,6 +188,7 @@ nlohmann::json toJson(const Project& p) {
                                 {"order", words(spec.order)}, {"groups", words(spec.groups)}, {"sums", words(spec.sums)},
                                 {"filter", text(spec.filter)}, {"pageRows", spec.pageRows}});
     }
+    if (json rules = toJson(p.rules); !rules.empty()) j["check"] = std::move(rules);
     j["symbols"] = list(p.symbols, [](const Symbol& s) { return toJson(s); });
     j["wireTypes"] = list(p.types.wires, wireType);
     j["cableTypes"] = list(p.types.cables, cableType);
@@ -228,6 +229,7 @@ Project projectFrom(const nlohmann::json& j) {
     if (integer(need(j, "schema")) != schema) refuse("This wiring project uses an unknown schema.");
     Project p;
     if (j.contains("cuts")) p.cuts = doc::readCut(j.at("cuts"));
+    if (j.contains("check")) p.rules = wiringRulesFrom(j.at("check"));
     if (j.contains("diagram")) {
         p.diagram.emplace();
         each(j, "diagram", [&](const json& r) {

@@ -367,6 +367,9 @@ private:
     void startRouteCable(QUuid edit = {});
     void runRouteCableDemo(bool bare);
     void runConnectionTableDemo(bool previewImport);
+    void registerWiringCheck(); // these are in electrical/WiringCheckWindow.cpp
+    void updateWiringCheck();
+    void runWiringCheckDemo(const QString& demo);
     void showElectrical();
     bool offersConnectors(); // the preview is on, or the document has a connector
     void setElectricalUnits(const Units& units);

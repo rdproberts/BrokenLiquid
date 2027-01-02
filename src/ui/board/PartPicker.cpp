@@ -507,6 +507,7 @@ void PartPicker::show() {
         line(tr("Kind"), (e.kind + " " + e.series).toHtmlEscaped());
         if (!e.matingNumber.isEmpty()) line(tr("Other half"), QStringLiteral("<a href='other-half'>%1</a>").arg(e.matingNumber.toHtmlEscaped()));
         if (!e.wireSizes.isEmpty()) line(tr("Wire sizes"), e.wireSizes.join(", ").toHtmlEscaped());
+        if (e.wiresPerPin > 0) line(tr("Wires per pin"), QString::number(e.wiresPerPin));
         if (!e.terminals.isEmpty()) line(tr("Terminals"), e.terminals.join(", ").toHtmlEscaped());
         if (!e.accessories.isEmpty()) line(tr("Accessories"), e.accessories.join(", ").toHtmlEscaped());
     }

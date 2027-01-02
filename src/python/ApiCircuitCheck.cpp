@@ -1,4 +1,5 @@
 #include "python/ApiBoardPage.h"
+#include "python/ApiChecks.h"
 
 #include "board/CircuitCheck.h"
 
@@ -30,29 +31,9 @@ board::CircuitFault faultFrom(const std::string& key) {
     fail(QStringLiteral("The check has nothing called %1. It knows: %2.").arg(q(key), all.join(QStringLiteral(", "))));
 }
 
-board::FindingWeight weightFrom(const std::string& key) {
-    if (const auto weight = board::findingWeight(key)) {
-        return *weight;
-    }
-    throw Error("The weight is \"off\", \"warning\" or \"error\".");
-}
-
-electrical::PinKind kindFrom(const std::string& key) {
-    if (const auto kind = electrical::pinKind(key)) {
-        return *kind;
-    }
-    QStringList all;
-    for (int i = 0; i < electrical::kPinKinds; ++i) {
-        all << QString::fromLatin1(electrical::keyOf(electrical::PinKind(i)));
-    }
-    fail(QStringLiteral("There is no kind of pin called %1. There are: %2.").arg(q(key), all.join(QStringLiteral(", "))));
-}
-
 void ignore(const PyCircuitFinding& f, const std::string& reason) {
-    if (q(reason).trimmed().isEmpty()) {
-        throw Error("Give the reason, for whoever reads the circuit next.");
-    }
-    f.board.board().transact(QStringLiteral("Ignore"), [&](Design& design) { return board::ignoreFinding(design, f.it.key, q(reason)); });
+    const QString why = reasonFor(reason);
+    f.board.board().transact(QStringLiteral("Ignore"), [&](Design& design) { return board::ignoreFinding(design, f.it.key, why); });
 }
 
 } // namespace
@@ -118,18 +99,18 @@ void defineCircuitCheck(py::module_& m, py::class_<PyBoard, PyDocument>& cls) {
         }, "How much each kind of finding weighs in this design: \"off\", \"warning\" or \"error\".")
         .def("set_check_weight", [](const PyBoard& b, const std::string& kind, const std::string& weight) {
             const auto fault = faultFrom(kind);
-            const auto how = weightFrom(weight);
+            const auto how = weightNamed(weight);
             b.board().transact(QStringLiteral("Rules of the Check"), [&](Design& design) {
                 design.circuitRules.setWeight(fault, how);
                 return true;
             });
         }, "kind"_a, "weight"_a)
         .def("pin_rule", [](const PyBoard& b, const std::string& one, const std::string& other) {
-            return word(board::keyOf(b.board().design().circuitRules.pair(kindFrom(one), kindFrom(other))));
+            return word(board::keyOf(b.board().design().circuitRules.pair(pinKindNamed(one), pinKindNamed(other))));
         }, "one"_a, "other"_a, "Whether two kinds of pin may be on one net: \"off\" (they may), \"warning\" or \"error\". Kinds are those of symbols, such as \"output\" and \"power-input\".")
         .def("set_pin_rule", [](const PyBoard& b, const std::string& one, const std::string& other, const std::string& weight) {
-            const auto a = kindFrom(one), c = kindFrom(other);
-            const auto how = weightFrom(weight);
+            const auto a = pinKindNamed(one), c = pinKindNamed(other);
+            const auto how = weightNamed(weight);
             b.board().transact(QStringLiteral("Rules of the Check"), [&](Design& design) {
                 design.circuitRules.setPair(a, c, how);
                 return true;

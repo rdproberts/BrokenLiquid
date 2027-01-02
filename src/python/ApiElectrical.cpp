@@ -1,5 +1,6 @@
 #include "python/Api.h"
 #include "python/ApiCuts.h"
+#include "python/ApiWiring.h"
 
 #include "assembly/AssemblyRebuild.h"
 #include "board/read/WiringFiles.h"
@@ -19,22 +20,6 @@ namespace bl::python {
 namespace {
 using namespace electrical;
 using namespace py::literals;
-
-struct PyElectrical : PyDocument {
-    WiringDocument& wiring() const { return static_cast<WiringDocument&>(get()); }
-    const Project& project() const { return wiring().project(); }
-
-    void edit(const QString& label, const std::function<void(Project&)>& change) const {
-        try {
-            wiring().transact(label, [&](Project& p) {
-                change(p);
-                return true;
-            });
-        } catch (const std::runtime_error& e) {
-            throw Error(e.what());
-        }
-    }
-};
 
 std::string key(const QUuid& id) {
     return id.isNull() ? std::string{} : u8(id.toString(QUuid::WithoutBraces));
@@ -88,6 +73,7 @@ void linkProject(const PyElectrical& d, const FileLink& link) {
 void defineElectrical(py::module_& m) {
     py::class_<PyElectrical, PyDocument> cls(m, "Electrical", "A wiring project. Lists are snapshots with stable string ids.");
     registerWrapper(kElectricalType, [](doc::DocumentBase* d) { return py::cast(PyElectrical{{d}}); });
+    defineWiringCheck(m, cls);
     m.def("new_electrical", [](const py::object& assembly) {
         const auto link = linkTo(assembly);
         QString why;

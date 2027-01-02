@@ -24,6 +24,7 @@
 #include "drawing/DrawingDocument.h"
 #include "drawing/Output.h"
 #include "electrical/Reports.h"
+#include "electrical/WiringCheck.h"
 #include "electrical/WiringDocument.h"
 #include "kernel/Export.h"
 #include "kernel/ShapeInfo.h"
@@ -78,6 +79,9 @@ const char* const kHelp = R"(BrokenLiquid from the command line
   blcli check-circuit <design.blpcb> [--errors]
                                 What is joined or open in a circuit that should not be.
                                 --errors: without warnings. Exit code 3: something was found
+  blcli check-wiring <project.blelec> [--errors]
+                                What the wires join or leave open and should not, and what does not
+                                fit. --errors: without warnings. Exit code 3: something was found
   blcli check-files <design.blpcb> <files>
                                 Whether files for a factory show this board: a folder, a ZIP file or
                                 one file, of Gerber, drill, placement and parts lists. Exit code 3:
@@ -696,7 +700,7 @@ int main(int argc, char* argv[]) {
     if (verb == QLatin1String("convert")) {
         cli.addOptions({quality, tolerance, param, text, pages, colour, plate, copper, bare, height});
     } else if (verb == QLatin1String("check-files")) {
-    } else if (verb == QLatin1String("check-circuit")) {
+    } else if (verb == QLatin1String("check-circuit") || verb == QLatin1String("check-wiring")) {
         cli.addOption(errors);
     } else if (verb == QLatin1String("check-board")) {
         cli.addOptions({clearance, housing});
@@ -757,6 +761,22 @@ int main(int argc, char* argv[]) {
             print(QStringLiteral("%1 | %2 | %3\n").arg(QString::fromLatin1(bl::board::keyOf(f.weight)), QString::fromLatin1(bl::board::keyOf(f.fault)), f.text));
         }
         print(bl::board::summaryOf(found) + QLatin1Char('\n'));
+        return found.isEmpty() ? 0 : 3;
+    }
+    if (verb == QLatin1String("check-wiring")) {
+        namespace el = bl::electrical;
+        bl::python::HeadlessHost host;
+        QString error;
+        auto* wiring = qobject_cast<el::WiringDocument*>(host.open(files.front(), &error));
+        if (!wiring) return failed(error.isEmpty() ? QStringLiteral("Choose a wiring project.") : error);
+        wiring->lookAtBoards();
+        auto found = el::wiringFindings(*wiring, el::fitOf(wiring->project(), host.cache(), host.documents()));
+        const bool only = cli.isSet(errors);
+        found.removeIf([only](const auto& f) { return !f.ignored.isEmpty() || (only && f.weight != el::FindingWeight::Error); });
+        for (const auto& f : std::as_const(found)) {
+            print(QStringLiteral("%1 | %2 | %3\n").arg(QString::fromLatin1(el::keyOf(f.weight)), QString::fromLatin1(el::keyOf(f.fault)), f.text));
+        }
+        print(el::summaryOf(found) + QLatin1Char('\n'));
         return found.isEmpty() ? 0 : 3;
     }
     if (verb == QLatin1String("check-board")) {

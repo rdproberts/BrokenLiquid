@@ -94,6 +94,19 @@ When the board changes, its device and pins are marked **out of date**. **Update
 carry another signal, have another number or are gone, with the wires on them. Look at those wires first: they
 stay where they are. A pin that is gone stays in the project until no wire is left on it.
 
+### What is wrong with the wiring?
+
+[Check Wiring](command:electrical.check) lists beside the table what the wires join and should not: a supply
+and ground, two voltages, two outputs, TX and TX. It also lists plugs that are counted from the wrong end, open pins
+and loose wires, two wires in a terminal made for one, wires, bundles and bends that do not fit, and harnesses and boards
+that have changed. Click a line to see its wires in the table or the diagram. **Show in 3D** marks them in the
+linked assembly. The list follows every change.
+
+Pins are judged by what they do. Where nobody has said that, the name of the signal counts: `GND`, `3V3`,
+`UART_TX`. **Rules…** has the table of these words, how much each thing weighs and which pins may meet. **Ignore…**
+asks for a reason and keeps it in the project. An empty list means that nothing of this was found, not that the wiring is
+safe.
+
 ## Hand it out
 
 [Export Board](command:board.export) writes the board with its parts as STEP, GLB, STL and other 3D formats.

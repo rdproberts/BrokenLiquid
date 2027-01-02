@@ -27,6 +27,7 @@ struct HarnessItem {
 const doc::Feature* harnessFeature(const doc::PartModel& part);
 QList<HarnessItem> harnessItems(const doc::PartModel& part);
 bool harnessStale(const Project& project, const doc::PartModel& part);
+std::vector<bool> harnessesStale(const Project& project, const std::vector<const doc::PartModel*>& parts); // in one go
 // The wires that run through a picked face or edge of the part, all of them when nothing smaller is picked.
 QSet<QUuid> wiresAt(const doc::PartModel& part, const TopoDS_Shape& picked);
 
