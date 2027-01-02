@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="594mm" height="420mm" viewBox="0 0 594 420">
+<title>Diagram</title>
+<rect width="100%" height="100%" fill="white"/>
+<path class="Border" fill="none" stroke="black" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M20 410L584 410 M584 410L584 10 M584 10L20 10 M20 10L20 410 M297 10L297 5 M297 410L297 415 M20 210L15 210 M584 210L589 210"/>
+<path class="Format" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M49.5 410L49.5 415 M49.5 10L49.5 5 M99 410L99 415 M99 10L99 5 M148.5 410L148.5 415 M148.5 10L148.5 5 M198 410L198 415 M198 10L198 5 M247.5 410L247.5 415 M247.5 10L247.5 5 M346.5 410L346.5 415 M346.5 10L346.5 5 M396 410L396 415 M396 10L396 5 M445.5 410L445.5 415 M445.5 10L445.5 5 M495 410L495 415 M495 10L495 5 M544.5 410L544.5 415 M544.5 10L544.5 5 M20 367.5L15 367.5 M584 367.5L589 367.5 M20 315L15 315 M584 315L589 315 M20 262.5L15 262.5 M584 262.5L589 262.5 M20 157.5L15 157.5 M584 157.5L589 157.5 M20 105L15 105 M584 105L589 105 M20 52.5L15 52.5 M584 52.5L589 52.5"/>
+<path class="Border" fill="none" stroke="black" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M404 410L584 410 M584 410L584 365 M584 365L404 365 M404 365L404 410"/>
+<path class="Format" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M474 380L474 365 M444 395L444 380 M404 380L444 380 M474 395L474 380 M444 380L474 380 M559 395L559 380 M474 380L559 380 M559 380L584 380 M474 410L474 395 M404 395L474 395 M496 410L496 395 M474 395L496 395 M519 410L519 395 M496 395L519 395 M519 395L584 395"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="33.779" y="413.7">1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="33.779" y="8.8">1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="73.279" y="413.7">2</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="73.279" y="8.8">2</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="122.779" y="413.7">3</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="122.779" y="8.8">3</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="172.279" y="413.7">4</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="172.279" y="8.8">4</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="221.779" y="413.7">5</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="221.779" y="8.8">5</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="271.279" y="413.7">6</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="271.279" y="8.8">6</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="320.779" y="413.7">7</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="320.779" y="8.8">7</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="370.279" y="413.7">8</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="370.279" y="8.8">8</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="419.779" y="413.7">9</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="1.941" lengthAdjust="spacingAndGlyphs" x="419.779" y="8.8">9</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="3.883" lengthAdjust="spacingAndGlyphs" x="468.309" y="413.7">10</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="3.883" lengthAdjust="spacingAndGlyphs" x="468.309" y="8.8">10</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="3.883" lengthAdjust="spacingAndGlyphs" x="517.809" y="413.7">11</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="3.883" lengthAdjust="spacingAndGlyphs" x="517.809" y="8.8">11</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="3.883" lengthAdjust="spacingAndGlyphs" x="562.309" y="413.7">12</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="3.883" lengthAdjust="spacingAndGlyphs" x="562.309" y="8.8">12</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.521" lengthAdjust="spacingAndGlyphs" x="16.24" y="390">H</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.521" lengthAdjust="spacingAndGlyphs" x="585.24" y="390">H</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.716" lengthAdjust="spacingAndGlyphs" x="16.142" y="342.5">G</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.716" lengthAdjust="spacingAndGlyphs" x="585.142" y="342.5">G</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.133" lengthAdjust="spacingAndGlyphs" x="16.433" y="290">F</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.133" lengthAdjust="spacingAndGlyphs" x="585.433" y="290">F</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.329" lengthAdjust="spacingAndGlyphs" x="16.336" y="237.5">E</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.329" lengthAdjust="spacingAndGlyphs" x="585.336" y="237.5">E</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.521" lengthAdjust="spacingAndGlyphs" x="16.24" y="185">D</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.521" lengthAdjust="spacingAndGlyphs" x="585.24" y="185">D</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.521" lengthAdjust="spacingAndGlyphs" x="16.24" y="132.5">C</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.521" lengthAdjust="spacingAndGlyphs" x="585.24" y="132.5">C</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.329" lengthAdjust="spacingAndGlyphs" x="16.336" y="80">B</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.329" lengthAdjust="spacingAndGlyphs" x="585.336" y="80">B</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.329" lengthAdjust="spacingAndGlyphs" x="16.336" y="32.5">A</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="3.492" textLength="2.329" lengthAdjust="spacingAndGlyphs" x="585.336" y="32.5">A</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="10.757" lengthAdjust="spacingAndGlyphs" x="405.2" y="368">Company</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.749" lengthAdjust="spacingAndGlyphs" x="475.2" y="368">Title</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="10.616" lengthAdjust="spacingAndGlyphs" x="405.2" y="383">Drawn by</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.309" lengthAdjust="spacingAndGlyphs" x="445.2" y="383">Date</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="13.832" lengthAdjust="spacingAndGlyphs" x="475.2" y="383">Part number</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="9.639" lengthAdjust="spacingAndGlyphs" x="560.2" y="383">Revision</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="5.87" lengthAdjust="spacingAndGlyphs" x="405.2" y="398">Page</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.888" textLength="17.925" lengthAdjust="spacingAndGlyphs" x="405.5" y="406.25">Wiring 1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.89" lengthAdjust="spacingAndGlyphs" x="475.2" y="398">Size</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.888" textLength="5.978" lengthAdjust="spacingAndGlyphs" x="475.5" y="406.25">A2</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="6.569" lengthAdjust="spacingAndGlyphs" x="497.2" y="398">Sheet</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.888" textLength="9.513" lengthAdjust="spacingAndGlyphs" x="497.5" y="406.25">1 / 1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="2.514" textLength="4.05" lengthAdjust="spacingAndGlyphs" x="520.2" y="398">File</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="28.169" lengthAdjust="spacingAndGlyphs" x="520.5" y="406">Wiring diagram</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M57 71.6L147 71.6L147 28.4L57 28.4L57 71.6 M57 36L147 36"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="5.028" textLength="5.309" lengthAdjust="spacingAndGlyphs" x="99.345" y="33.75">J1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="23.968" lengthAdjust="spacingAndGlyphs" x="90.016" y="42.55">1   Out   Out</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="23.968" lengthAdjust="spacingAndGlyphs" x="90.016" y="51.55">2   Out   Out</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="23.968" lengthAdjust="spacingAndGlyphs" x="90.016" y="60.55">3   Out   Out</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="23.968" lengthAdjust="spacingAndGlyphs" x="90.016" y="69.55">4   Out   Out</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M152 41L147 41 M152 50L147 50 M152 59L147 59 M152 68L147 68 M447 71.6L537 71.6L537 28.4L447 28.4L447 71.6 M447 36L537 36"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="5.028" textLength="5.309" lengthAdjust="spacingAndGlyphs" x="489.345" y="33.75">J2</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="20.545" lengthAdjust="spacingAndGlyphs" x="481.727" y="42.55">1   In   Out</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="20.545" lengthAdjust="spacingAndGlyphs" x="481.727" y="51.55">2   In   Out</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="20.545" lengthAdjust="spacingAndGlyphs" x="481.727" y="60.55">3   In   Out</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="17.123" lengthAdjust="spacingAndGlyphs" x="483.439" y="69.55">4   In   In</text>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M442 41L447 41 M442 50L447 50 M442 59L447 59 M442 68L447 68"/>
+<path fill="black" d="M443.35 77L443.304 76.651L443.169 76.325L442.955 76.045L442.675 75.831L442.349 75.696L442 75.65L441.651 75.696L441.325 75.831L441.045 76.045L440.831 76.325L440.696 76.651L440.65 77L440.696 77.349L440.831 77.675L441.045 77.955L441.325 78.169L441.651 78.304L442 78.35L442.349 78.304L442.675 78.169L442.955 77.955L443.169 77.675L443.304 77.349Z"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.399" textLength="5.381" lengthAdjust="spacingAndGlyphs" x="489.31" y="78.5">S1</text>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="101.254" lengthAdjust="spacingAndGlyphs" x="246.373" y="40">W1   0.75 mm²   GNYE     C1  Pair 1  Shield       Panel</text>
+<path class="Bus" fill="none" stroke="#1f9a48" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M152 41L157.32 41L436.08 41L442 41"/>
+<path class="Wire" fill="none" stroke="#f6d21f" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M152 41L157.32 41L436.08 41L442 41"/>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M214 39.5L220 42.5 M214 42.5L220 39.5"/>
+<path class="Hidden" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="3 1.2" d="M222 44.1L377 44.1"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="96.36" lengthAdjust="spacingAndGlyphs" x="248.82" y="49">W2   0.75 mm²   WH     C1  Pair 1  Shield       Panel</text>
+<path class="Wire" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M151.66 50.34L158.3 50.34L434.42 50.34L441.66 50.34 M151.66 49.66L158.3 49.66L434.42 49.66L441.66 49.66 M152.34 50.34L158.98 50.34L435.1 50.34L442.34 50.34 M152.34 49.66L158.98 49.66L435.1 49.66L442.34 49.66"/>
+<path class="Bus" fill="none" stroke="#f7f7f5" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M152 50L158.64 50L434.76 50L442 50"/>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M214 48.5L220 51.5 M214 51.5L220 48.5"/>
+<path class="Hidden" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="3 1.2" d="M222 53.1L377 53.1"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="101.254" lengthAdjust="spacingAndGlyphs" x="246.373" y="58">W3   0.75 mm²   GNYE     C1  Pair 2  Shield       Panel</text>
+<path class="Bus" fill="none" stroke="#1f9a48" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M152 59L159.96 59L433.44 59L442 59"/>
+<path class="Wire" fill="none" stroke="#f6d21f" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M152 59L159.96 59L433.44 59L442 59"/>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M214 57.5L220 60.5 M214 60.5L220 57.5"/>
+<path class="Hidden" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="3 1.2" d="M222 62.1L377 62.1"/>
+<text font-family="Arial, Helvetica, sans-serif" xml:space="preserve" font-size="4.19" textLength="96.36" lengthAdjust="spacingAndGlyphs" x="248.82" y="67">W4   0.75 mm²   WH     C1  Pair 2  Shield       Panel</text>
+<path class="Wire" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M151.66 68.34L160.94 68.34L160.94 69.54L431.78 69.54L431.78 77.34L441.66 77.34 M151.66 67.66L160.94 67.66L160.94 68.86L431.78 68.86L431.78 76.66L441.66 76.66 M152.34 68.34L161.62 68.34L161.62 69.54L432.46 69.54L432.46 77.34L442.34 77.34 M152.34 67.66L161.62 67.66L161.62 68.86L432.46 68.86L432.46 76.66L442.34 76.66"/>
+<path class="Bus" fill="none" stroke="#f7f7f5" stroke-width="0.7" stroke-linejoin="round" stroke-linecap="round" d="M152 68L161.28 68L161.28 69.2L432.12 69.2L432.12 77L442 77"/>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M214 67.7L220 70.7 M214 70.7L220 67.7"/>
+<path class="Hidden" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="3 1.2" d="M222 71.1L377 71.1"/>
+<path class="Symbol" fill="none" stroke="black" stroke-width="0.25" stroke-linejoin="round" stroke-linecap="round" d="M211 71.5L383 71.5L383 36.1L211 36.1L211 71.5"/>
+</svg>

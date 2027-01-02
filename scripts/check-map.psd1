@@ -187,7 +187,7 @@
         @{ Files = '^src/ui/electrical/RouteCutWindow\.'; Areas = 'route', 'electrical' }
         @{ Files = '^src/ui/(MotionCommand|electrical/CablePanel)\.'; Areas = 'assembly', 'motion', 'route' }
         @{ Files = '^src/ui/electrical/(Route(Command|Strokes)|HarnessPanel)\.'; Areas = 'route', 'electrical', 'assembly' }
-        @{ Files = '^src/ui/electrical/(CanvasPage|ReportPanel|WiringWindow|Connection(Grid|Import|Tools)|ElectricalData|TableGrid|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
+        @{ Files = '^src/ui/electrical/(CanvasPage|DiagramPanel|ReportPanel|WiringWindow|Connection(Grid|Import|Tools)|ElectricalData|TableGrid|SymbolEditor|SymbolCanvas|PinTableDialog)\.'; Areas = 'electrical' }
         @{ Files = '^src/ui/(electrical/FittingPanel|StandardPartCommand)\.'; Areas = 'standard', 'electrical' }
         @{ Files = '^src/ui/'; Areas = @() }
 

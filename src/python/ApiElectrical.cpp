@@ -7,6 +7,7 @@
 #include "electrical/Harness.h"
 #include "electrical/ConnectionTable.h"
 #include "electrical/Reports.h"
+#include "electrical/WiringDiagram.h"
 #include "drawing/Output.h"
 
 #include <QFile>
@@ -91,7 +92,57 @@ void defineElectrical(py::module_& m) {
         return result;
     }, "assembly"_a = py::none(), "A new wiring project, optionally linked to a saved assembly or its file path.");
 
-    cls.def_property_readonly("report_names", [](const PyElectrical& d) {
+    cls.def("wiring_diagram", [](const PyElectrical& d, const py::object& output, bool review, bool reset) {
+        try {
+            Project p = d.project();
+            if (reset) p.diagram.reset();
+            auto diagram = wiringDiagram(p);
+            if (review) {
+                p.diagram = diagram.layout;
+                for (auto& at : *p.diagram) at.fresh = false;
+                diagram = wiringDiagram(p);
+            }
+            py::list files, items;
+            if (!output.is_none()) {
+                QString why;
+                const auto written = exportDiagram(diagram, pathOf(output), &why);
+                if (written.isEmpty()) fail(why);
+                for (const auto& file : written) files.append(u8(file));
+            }
+            if (!review && !reset)
+                d.wiring().keepDiagram(); // looking changes nothing
+            else if (!d.project().diagram || *d.project().diagram != diagram.layout)
+                d.edit(QStringLiteral("Wiring diagram"), [&](Project& next) { next.diagram = diagram.layout; });
+            for (const auto& part : diagram.parts) {
+                const auto& at = part.place;
+                const char* kind = part.kind == DiagramKind::Device ? "device" : part.kind == DiagramKind::Pin ? "pin"
+                                 : part.kind == DiagramKind::Wire ? "wire" : "splice";
+                items.append(py::dict("id"_a=key(part.id), "device"_a=key(part.device), "name"_a=u8(part.name),
+                    "kind"_a=kind, "page"_a=at.page+1, "side"_a=at.column ? "right" : "left",
+                    "row"_a=at.row+1, "new"_a=at.fresh));
+            }
+            return py::dict("pages"_a=diagram.pages.size(), "items"_a=items, "files"_a=files);
+        } catch (const std::runtime_error& e) {
+            throw Error(e.what());
+        }
+    }, "path"_a=py::none(), py::kw_only(), "review"_a=false, "reset"_a=false,
+       "Lay out the project, keeping previous positions by id. Returns pages (count), items and files. "
+       "Pages and rows start at 1. Pin rows are relative to their box. Give a PDF, SVG or DXF path to export. "
+       "review clears new marks and reset starts a fresh layout.")
+    .def("move_in_diagram", [](const PyElectrical& d, const std::string& id, const std::string& side,
+                              int row, int page) {
+        const auto item = uuid(id);
+        d.edit(QStringLiteral("Move in wiring diagram"), [&](Project& p) {
+            auto diagram = wiringDiagram(p);
+            const auto at = diagram.layout.value(item);
+            const int column = side.empty() ? at.column : side == "left" ? 0 : side == "right" ? 1 : -1;
+            const auto why = moveInDiagram(p, diagram, item, page ? page-1 : at.page, column, row ? row-1 : at.row);
+            if (!why.isEmpty()) fail(why);
+        });
+    }, "id"_a, py::kw_only(), "side"_a="", "row"_a=0, "page"_a=0,
+       "Move a box or wire by diagram item id or choose a pin side (left or right). "
+       "Page and row start at 1. Zero leaves that position alone.")
+    .def_property_readonly("report_names", [](const PyElectrical& d) {
         std::vector<std::string> names;
         for (const auto& name : presets() + d.project().reports.keys()) names.push_back(u8(name));
         return names;

@@ -4259,6 +4259,10 @@ void MainWindow::runDemo(const QString& demo) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/harness_from_table.py").absoluteFilePath());
         return;
     }
+    if (demo == QLatin1String("wiring-diagram")) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/wiring_diagram.py").absoluteFilePath());
+        return;
+    }
     if (demo.startsWith(QLatin1String("wiring-reports"))) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/wiring_reports.py").absoluteFilePath());
         if (auto* sheets = findChild<QAbstractButton*>("reportSheets"); sheets && demo.endsWith(QLatin1String("-sheets"))) {

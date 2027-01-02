@@ -52,6 +52,19 @@ export it as PDF, DXF or SVG, or print it.
 - A DXF file opens as a sketch on the Front plane, ready to extrude. In a sketch,
   [Insert DXF](command:sketch.importDxf) adds one to what is there.
 
+## Wiring diagram (Preview)
+
+The **Wiring Diagram** tab of a wiring project draws what the connection table says: devices and
+connectors as boxes with their pins, wires in their colours with number and size, cables as a frame
+round their cores, splices as dots. A wire that goes on at another page says where; click it to go there.
+
+- Drag a heading to move a box, a pin to the other side of its box, a wire number to another row.
+  Right-click a box or a wire to move it to another page.
+- Your arrangement stays when the table changes. What is new since then is marked **NEW** until you
+  choose **Mark Reviewed**.
+- **Draw Wire** and **Delete Wire** change the project itself, like a row in the table.
+- **Export** writes a PDF with links and text you can search, or SVG and DXF files.
+
 ## Wiring files (Preview)
 
 In a wiring project, choose **Wiring Files** under the connection table. Import recognises
