@@ -6,6 +6,11 @@ add("assembly.clearance", "Check clearance along a row of 100 components", [](Ru
     r.check(bench::gapsCorrect(result), "The gaps or their closest points changed");
 });
 
+add("board.outline-case", "Widen a case by 5 mm with a board, connector opening and boss linked both ways", [](Run& r) {
+    bench::SharedOutline pair;
+    r.time([&] { pair.widen(); });
+    r.check(pair.followed(), "The plate, opening or mounting boss did not follow");
+});
 add("assembly.context.return", "Raise the first of ten plates linked out and back", [](Run& r) {
     QTemporaryDir dir;
     auto stack = bench::returningPlates(dir.path(), 10);

@@ -12,6 +12,7 @@
 namespace bl::board {
 
 class BoardDocument;
+class BoardInUse;
 struct Design;
 
 class FormDocument : public doc::Document {
@@ -26,7 +27,10 @@ public:
     bool edit(const QString& label, const std::function<bool(doc::PartModel&, Design&)>& change, QString* why = nullptr);
     // The next change made here also does this to the design, in the same step. Empty: nothing more.
     void next(std::function<void(Design&)> change) { m_next = std::move(change); }
-    void follow(); // takes over the sketches the design has now
+    // Takes over the sketches the design has now. `boardChanged`: so has the rest of the design, which an assembly may show.
+    void follow(bool boardChanged = false);
+    std::shared_ptr<const doc::PartModel> forAssembly() const override;
+    void refreshFromAssembly(const doc::PartModel& part) override;
 
     void setFileId(const QUuid& id) override;
     bool canUndo() const override;
@@ -46,6 +50,8 @@ private:
     void handOver(); // what was changed here
 
     BoardDocument& m_board;
+    std::shared_ptr<BoardInUse> m_use;
+    std::shared_ptr<const doc::PartModel> m_seen; // what the assemblies were last told of
     std::shared_ptr<const doc::PartModel> m_shown; // what the design had when it was last looked at
     const Design* m_also = nullptr;                // what else changes with the sketches
     std::function<void(Design&)> m_next;

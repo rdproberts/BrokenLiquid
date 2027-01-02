@@ -197,7 +197,7 @@ StepGroup addBoard(const Design& design, const doc::PartModel& model, const Fini
     if (!std::isfinite(options.minHeight) || options.minHeight < 0) {
         fail(QObject::tr("Set a minimum part height of zero or more."));
     }
-    const auto& source = *model.features.front().board;
+    const auto& source = *model.feature(solidFeature())->board; // its sketches may stand before it
     if (source.withoutPlate) {
         fail(QObject::tr("Close the outline and check the plate in the 3D view before exporting."));
     }

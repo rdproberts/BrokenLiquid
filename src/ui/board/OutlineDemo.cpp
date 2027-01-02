@@ -4,7 +4,10 @@
 // quick starts. -many: 2,000 parts, and how long opening the sketch and moving the edge take. -steps: edits, Cancel, Exit
 // Sketch and Undo one after the other, with what came of each in the log.
 
+#include "assembly/AssemblyDocument.h"
+#include "assembly/AssemblyRebuild.h"
 #include "bench/LayoutFixture.h"
+#include "board/BoardDocument.h"
 #include "board/FormEdit.h"
 #include "core/Settings.h"
 #include "drawing/Output.h"
@@ -233,6 +236,31 @@ void MainWindow::runOutlineDemo(const QString& demo) {
         dialog->show();
     } else if (!demo.endsWith(QLatin1String("-faults"))) {
         view->setSelection({cover});
+    }
+}
+
+// The board of an assembly edited in its place: "edit" in 3D, "sketch" its outline, "links" what follows what.
+void MainWindow::outlineInPlaceExample(const QString& what) {
+    for (auto* view : views()) {
+        if (view->assembly()) {
+            m_documents->setCurrentWidget(view);
+            break;
+        }
+    }
+    const auto* assembly = m_activeView ? m_activeView->assembly() : nullptr;
+    if (!assembly) {
+        return;
+    }
+    for (const auto& c : assembly->model().components) {
+        if (assembly::partReaderFor(c.file)) {
+            editComponent(c.id, false);
+            break;
+        }
+    }
+    if (activeBoard() && what == QLatin1String("sketch")) {
+        editForm(activeBoard()->design().form.outline);
+    } else if (activeBoard() && what == QLatin1String("links")) {
+        QTimer::singleShot(0, this, &MainWindow::externalReferences);
     }
 }
 

@@ -47,7 +47,7 @@ bool AssemblyDocument::keepsFileId() const {
 void AssemblyDocument::rebuildParts(AssemblyModel& model) {
     for (const auto& part : m_openParts) {
         if (part && !m_cache.isLive(part->filePath()) && usesFile(part->filePath())) {
-            m_cache.put(part->filePath(), std::make_shared<doc::PartModel>(part->model()), part);
+            m_cache.put(part->filePath(), part->forAssembly(), part);
         }
     }
     rebuild(model, m_cache, folder(), filePath());
@@ -249,7 +249,7 @@ void AssemblyDocument::reloadParts() {
     // Regenerate discards cached files. An open part still owns its unsaved edits.
     for (const auto& part : m_openParts) {
         if (part && usesFile(part->filePath())) {
-            m_cache.put(part->filePath(), std::make_shared<doc::PartModel>(part->model()), part);
+            m_cache.put(part->filePath(), part->forAssembly(), part);
         }
     }
     AssemblyModel next = m_model;

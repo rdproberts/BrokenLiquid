@@ -17,6 +17,7 @@
 #include "ui/board/FootprintDialog.h"
 #include "ui/board/PinPicker.h"
 #include "ui/board/LibraryDialog.h"
+#include "board/AssemblyForm.h"
 #include "board/BoardDocument.h"
 #include "board/GerberView.h"
 #include "board/read/Parts.h"
@@ -1513,7 +1514,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.solid"});
     m_commandBar->addGroup(m_layoutTab, {"board.fit", "board.export"});
     m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare", "board.footprint", "board.libraryReview"});
-    m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.keepOut", "board.heightLimit", "board.equations"});
+    m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.outline.links", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
     m_commandBar->addGroup(m_layoutTab, {"board.layers.all", "board.layers.top", "board.layers.bottom", "board.layers.copper", "board.below"});
     m_commandBar->addGroup(m_layoutTab, {"board.copper", "board.copper.edit", "board.copper.cut", "board.copper.copy", "board.copper.fill", "board.copper.auto"});
@@ -1839,7 +1840,7 @@ DocumentView* MainWindow::addDocument(std::unique_ptr<doc::DocumentBase> documen
     const QString iconName = python::documentTypes().find(d->type())->icon;
     const int index = m_documents->addTab(view, icon(iconName, d->title()), d->title());
     for (auto* other : views()) {
-        assembly::watchContext(d, other->base());
+        board::watchDesign(d, other->base());
     }
     updateTabText(view);
     m_central->setCurrentWidget(m_documents);
@@ -4300,6 +4301,13 @@ void MainWindow::runDemo(const QString& demo) {
         controllerExample(demo.section('-', 1));
         return;
     }
+    if (demo.startsWith(QLatin1String("outline-and-housing"))) {
+        runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/outline_and_housing.py").absoluteFilePath());
+        if (demo != QLatin1String("outline-and-housing")) {
+            outlineInPlaceExample(demo.section(QLatin1Char('-'), 3));
+        }
+        return;
+    }
     if (demo == QLatin1String("board-openings")) {
         runScriptDemo(QStringLiteral("python-file:") + QFileInfo("tests/electrical/board_openings.py").absoluteFilePath());
         return;
@@ -6636,7 +6644,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
             if (demo.startsWith(QLatin1String("python-accept-")) || demo.startsWith(QLatin1String("controller-")) ||
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
                 demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks")) ||
-                demo.startsWith(QLatin1String("moving-cable")) || demo.startsWith(QLatin1String("harness-arrange"))) {
+                demo.startsWith(QLatin1String("moving-cable")) || demo.startsWith(QLatin1String("harness-arrange")) ||
+                demo.startsWith(QLatin1String("outline-and-housing"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });

@@ -91,6 +91,8 @@ const Design* designOf(const doc::PartModel& part); // its source at the time it
 // The plate alone with its vias open. `thickness`: another one than the board's.
 std::shared_ptr<const doc::PartModel> drilledPlate(const Design& design, const doc::BoardShape& source, bool plated,
                                                    std::optional<Length> thickness = {});
+// As an assembly uses it, with any linked sketches before the solid that follows them.
+std::shared_ptr<const doc::PartModel> componentOf(const Design& design);
 
 struct LoadedSolid {
     std::shared_ptr<const doc::PartModel> part; // null: it could not be read

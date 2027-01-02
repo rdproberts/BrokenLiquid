@@ -4,6 +4,7 @@
 #include "assembly/Context.h"
 #include "assembly/AssemblyExchange.h"
 #include "assembly/AssemblyFile.h"
+#include "board/AssemblyForm.h"
 #include "board/BoardDocument.h"
 #include "board/CopperFill.h"
 #include "board/PageEdit.h"
@@ -331,7 +332,7 @@ doc::DocumentBase* HeadlessHost::open(const QString& path, QString* error) {
         return nullptr;
     }
     for (const auto& other : m_documents) {
-        assembly::watchContext(d.get(), other.get());
+        board::watchDesign(d.get(), other.get());
     }
     m_documents.push_back(std::move(d));
     m_active = m_documents.back().get();

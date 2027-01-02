@@ -3,6 +3,9 @@
 #include "assembly/AssemblyDocument.h"
 #include "assembly/Context.h"
 #include "assembly/SubAssembly.h"
+#include "board/AssemblyForm.h"
+#include "ui/board/BoardPage.h"
+#include "ui/board/SolidPage.h"
 #include "doc/Document.h"
 #include "render/OcctViewer.h"
 #include "ui/DocumentView.h"
@@ -26,6 +29,7 @@
 #include <QPushButton>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
 
@@ -74,7 +78,8 @@ void showReferences(QWidget* parent, doc::Document& d, assembly::AssemblyDocumen
             grid->insertRow(i);
             int j = 0;
             for (const auto& value : {f ? part.featureName(*f) : QString(), r.component,
-                                      assembly::geometryName(r), assembly::referenceState(r)}) {
+                                      qobject_cast<board::FormDocument*>(&d) ? board::follows(r, part) : assembly::geometryName(r),
+                                      a && r.assembly != a->fileId() ? QObject::tr("In another assembly") : assembly::referenceState(r)}) {
                 auto* item = new QTableWidgetItem(value);
                 item->setToolTip(value);
                 grid->setItem(i, j++, item);
@@ -181,8 +186,8 @@ Link pickSupport(const assembly::Component& c, const TopoDS_Shape& shape, QWidge
 // Ghosts are separate presentations, never bodies of the edited part.
 class Surroundings : public QObject {
 public:
-    Surroundings(DocumentView* view, assembly::AssemblyDocument* assembly, QUuid component, QToolBar* bar)
-        : QObject(bar), viewer(view->viewer()), context(assembly), owner(component) {
+    Surroundings(DocumentView* view, assembly::AssemblyDocument* assembly, QUuid component, QToolBar* bar, bool pick = true)
+        : QObject(bar), viewer(view->viewer()), context(assembly), owner(component), pickable(pick) {
         connect(viewer, &render::OcctViewer::glReady, this, [this] { display(); });
         connect(assembly, &doc::DocumentBase::modelChanged, this, [this] { display(); });
         display();
@@ -222,13 +227,14 @@ public:
                     BRepBndLib::Add(b.shape, bounds);
                 }
             }
-            appendDatums(datums, c, assembly::relativePlacement(*edited, c), bounds);
+            if (pickable) appendDatums(datums, c, assembly::relativePlacement(*edited, c), bounds);
             for (const auto& b : c.part->bodies) {
                 if (b.visible && !b.shape.IsNull()) {
                     Handle(AIS_Shape) shape = new AIS_Shape(b.shape);
                     shape->SetLocalTransformation(assembly::relativePlacement(*edited, c));
                     viewer->display(shape, false);
                     viewer->context()->SetTransparency(shape, 0.75, false);
+                    if (!pickable) viewer->context()->Deactivate(shape);
                     objects.push_back({shape, c.id, b.id});
                 }
             }
@@ -292,6 +298,7 @@ public:
     QPointer<render::OcctViewer> viewer;
     QPointer<assembly::AssemblyDocument> context;
     QUuid owner;
+    bool pickable; // no: only to look at, behind a sketch
     struct Ghost {
         Handle(AIS_InteractiveObject) object;
         QUuid component, body;
@@ -303,7 +310,7 @@ public:
 } // namespace
 
 void MainWindow::externalReferences() {
-    if (auto* part = activeDocument()) {
+    if (auto* part = activeBoard() ? &board::assemblyForm(*activeBoard()) : activeDocument()) {
         for (auto* view : views()) {
             if (auto* a = view->assembly(); a && a->usesFile(part->filePath())) {
                 a->watchPart(*part);
@@ -355,21 +362,26 @@ void MainWindow::editComponent(QUuid id, bool create) {
     }
     const QString file = c->file;
     openFile(file);
-    auto* part = activeDocument();
+    auto* card = activeBoard();
+    auto* part = card ? &board::assemblyForm(*card) : activeDocument();
     if (!part || QFileInfo(part->filePath()) != QFileInfo(file)) {
         return;
     }
     for (auto* view : views()) {
-        if (auto* d = view->document()) {
-            a->watchPart(*d);
-        }
+        board::watchEditor(*a, view->base());
     }
 
+    auto* editing = m_activeView.data();
+    if (card) {
+        showSolid(editing);
+        if (!editing->board()->solidPage()) return;
+        editing = editing->board()->solidPage()->view();
+    }
     addToolBarBreak(); // a row of its own: beside the Command Bar there is no room for its buttons
-    auto* bar = addToolBar(tr("Edit Part in Assembly"));
+    auto* bar = addToolBar(card ? tr("Edit Board in Assembly") : tr("Edit Part in Assembly"));
     bar->setObjectName(QStringLiteral("PartInAssembly"));
     bar->setMovable(false);
-    auto* scene = new Surroundings(m_activeView, a, id, bar);
+    auto* scene = new Surroundings(editing, a, id, bar);
     m_activeView->setProperty("harnessOwner", id);
     QPointer<DocumentView> current = m_activeView;
     connect(m_documents, &QTabWidget::currentChanged, bar, [this, current, scene, bar] {
@@ -381,7 +393,7 @@ void MainWindow::editComponent(QUuid id, bool create) {
         }
     });
     connect(a, &QObject::destroyed, bar, &QObject::deleteLater);
-    const auto apply = [this, part, scene](Link::Kind kind, bool offset) {
+    const auto apply = [this, part, scene, card](Link::Kind kind, bool offset) {
         if (m_command) {
             showStatus(tr("Finish the current command, then pick geometry on a faded part."));
             return;
@@ -393,7 +405,7 @@ void MainWindow::editComponent(QUuid id, bool create) {
             showStatus(why);
             return;
         }
-        if (kind != Link::Kind::Support) {
+        if (!card && kind != Link::Kind::Support) {
             const auto& sketches = part->model().sketches;
             if (sketches.empty()) {
                 refuse(tr("Make a sketch first."));
@@ -419,14 +431,38 @@ void MainWindow::editComponent(QUuid id, bool create) {
         }
         if (offset) {
             bool ok = false;
-            link.offset = QInputDialog::getDouble(this, tr("Offset Edges"), tr("Offset (mm)"), 1,
-                                                  -1e6, 1e6, 4, &ok);
+            // A board mostly stays clear of a wall round it.
+            link.offset = QInputDialog::getDouble(this, tr("Offset Edges"),
+                                                  card ? tr("Offset (mm), inwards with a minus sign") : tr("Offset (mm)"),
+                                                  card ? -0.5 : 1, -1e6, 1e6, 4, &ok);
             if (!ok) {
                 return;
             }
         }
         const auto* owner = scene->context->model().component(scene->owner);
         if (!owner) {
+            return;
+        }
+        if (card) {
+            bool replace = false;
+            if (!card->design().form.outline.isNull()) {
+                const QStringList choices{tr("Add to the outline"), tr("Replace the outline and its holes")};
+                bool ok = false;
+                const auto choice = QInputDialog::getItem(this, tr("Link Outline"), tr("Projected edges"),
+                                                          choices, 0, false, &ok);
+                if (!ok) return;
+                replace = choice == choices.back();
+            }
+            why = board::projectOutline(*card, scene->context->model(), scene->owner, link, replace);
+            if (!why.isEmpty()) {
+                refuse(why);
+                return;
+            }
+            QStringList lines{tr("Outline linked. See Outline Links for each edge.")};
+            for (const auto& f : board::outsideFindings(card->design(), card->outside())) {
+                lines << f.text;
+            }
+            showStatus(lines.join(QLatin1Char(' ')), 12000);
             return;
         }
         part->transact(tr("External Reference"), [&](doc::PartModel& m) {
@@ -449,11 +485,29 @@ void MainWindow::editComponent(QUuid id, bool create) {
         });
         showStatus(why.isEmpty() ? tr("External reference added.") : why, 8000);
     };
-    bar->addAction(tr("Sketch on Reference"), bar, [apply] { apply(Link::Kind::Support, false); });
+    if (card) {
+        auto* page = current->board();
+        bar->addAction(tr("Edit Outline"), bar, [this, card] { editForm(card->design().form.outline); });
+        connect(page, &BoardPage::switched, bar, [this, page, current, a, id, bar, behind = QPointer<Surroundings>()]() mutable {
+            if (page->sketching() && !behind) {
+                behind = new Surroundings(page->sketchView(), a, id, bar, false);
+            } else if (!page->sketching() && behind) {
+                delete behind.data();
+                QTimer::singleShot(0, bar, [this, current] {
+                    if (current && m_activeView == current) showSolid(current);
+                });
+            }
+        });
+        bar->addAction(tr("Outline Links"), bar, [this, part, a] { showReferences(this, *part, a); });
+    } else {
+        bar->addAction(tr("Sketch on Reference"), bar, [apply] { apply(Link::Kind::Support, false); });
+    }
     bar->addAction(tr("Project Edges"), bar, [apply] { apply(Link::Kind::Projection, false); });
     bar->addAction(tr("Offset Edges"), bar, [apply] { apply(Link::Kind::Projection, true); });
-    bar->addAction(tr("Extrude to Face"), bar, [apply] { apply(Link::Kind::Limit, false); });
-    bar->addAction(tr("External References"), this, &MainWindow::externalReferences);
+    if (!card) {
+        bar->addAction(tr("Extrude to Face"), bar, [apply] { apply(Link::Kind::Limit, false); });
+        bar->addAction(tr("External References"), this, &MainWindow::externalReferences);
+    }
     bar->addSeparator();
     bar->addAction(tr("Finish Edit"), bar, [this, original] {
         if (original) {

@@ -401,7 +401,7 @@ struct DesignPrint final : doc::BoardPrint {
 } // namespace
 
 const Design* designOf(const doc::PartModel& part) {
-    if (part.prints.size() == 1 && !part.features.empty() && part.features.front().id == solidFeature()) {
+    if (part.prints.size() == 1 && part.feature(solidFeature())) {
         if (auto* print = dynamic_cast<const DesignPrint*>(part.prints.front().print.get())) {
             return &print->design;
         }
@@ -607,7 +607,7 @@ LoadedSolid loadSolid(const QString& path) {
         return {nullptr, loaded.error};
     }
     settle(loaded.design);
-    return {solidOf(loaded.design), {}};
+    return {componentOf(loaded.design), {}};
 }
 
 QUuid designFileId(const QString& path) {

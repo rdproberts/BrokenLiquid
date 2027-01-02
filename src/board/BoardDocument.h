@@ -64,6 +64,8 @@ public:
     Units units() const override { return m_design.units; }
     QUuid fileId() const override { return m_design.fileId; }
     void setFileId(const QUuid& id) override;
+    bool keepsFileId() const override;
+    void refreshForm(const doc::PartModel& part); // derived geometry, no new undo step
 
     bool canUndo() const override { return m_history.canUndo(); }
     bool canRedo() const override { return m_history.canRedo(); }

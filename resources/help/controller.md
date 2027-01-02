@@ -47,6 +47,27 @@ sketch in millimetres. The revised example should measure **62 × 40 mm** with t
 
 The [Python guide](help:python) includes an example you can run with a small IDF pair.
 
+## Let the outline and the housing follow each other
+
+Put the housing and the board into one assembly. Right-click the board in the tree and choose
+**Edit Board in Assembly**. The housing stays in sight, faded, and its faces and edges can be picked.
+
+- **Project Edges** takes the edges of the picked face into the outline. Pick the top of a post to
+  get a hole where the post stands. **Offset Edges** keeps a distance: -0.5 mm stays half a
+  millimetre inside the picked edges.
+- **Edit Outline** opens the sketch with the housing behind it. Draw there what follows nothing.
+- **Outline Links** lists which edge follows what. **Freeze** holds an edge where it is, and its
+  neighbours still reach it. **Break** makes it an edge of your own.
+
+Connector openings and bosses in the housing can follow the same board at the same time. Make the
+housing 5 mm wider, and the outline, the openings and the bosses go along. Only a true circle is
+refused, such as an outline that follows the opening made for one of its own connectors.
+
+Parts and tracks never move by themselves. If the outline got smaller, the board in the assembly
+says what is not wholly on it any more.
+
+The links belong to one assembly. In another one that uses the same board, the tree says so.
+
 ## Check and hand out a board designed here
 
 With a circuit open, [3D Check](command:board.fit) compares its parts with each other. Enter the
