@@ -485,6 +485,7 @@ Plot Reader::parse(View input) {
     }
     expect(ended && stack.empty() && !region, "Unfinished Gerber file, region or block.");
     placeImage();
+    plot.step = std::max<Length>(1, std::llround(f.unit * std::pow(10.0, -f.fraction)));
     return std::move(plot);
 }
 

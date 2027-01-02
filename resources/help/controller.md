@@ -115,5 +115,22 @@ unplated holes. All of them count from one origin.
 - Nothing is written when the outline is open, a copper area is out of date, or a hole is as large as its pad. The message
   says what to do.
 - Print that would lie on solder openings or holes, or beside the board, is cut back.
+- Before the files are put there, they are read back from the disk and compared with the layout. Should they differ, none is
+  written.
+
+### Are these the files of this board?
+
+[Check Factory Files](command:board.files.check) compares files with the board that is open: those you wrote last month, or
+those somebody sent you. Choose a ZIP file, or any one file of a folder for all in it. It compares the copper of every
+layer, which pads are joined, the holes, the edge, the solder mask, the paste and the print. A placement file and a parts
+list (CSV) are compared as well when they are there.
+
+- Each difference stands in the list beside the layout, with its place and what to do about it. Red circles mark them all on
+  the board. Click a line to go there.
+- A picture that is mirrored, turned, moved or in the wrong file is told as that, and not as a thousand differences.
+- After a change of the board, or with new files in the same folder, choose **Again**.
+- In a script, use `board.check_files(folder)`. In a terminal, use `blcli check-files board.blpcb folder`.
+
+No difference means that the files show this layout. It does not say that the board will work.
 
 Preview: no board has been made from these files yet. Look at them before you order, for instance by opening the folder here.

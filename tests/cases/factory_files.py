@@ -65,3 +65,34 @@ def case_names_origin_and_vias():
     assert openings == [0, 1], openings
     b.undo()
     assert not b.open_vias
+
+
+def case_are_these_the_files_of_this_board():
+    b = factory_board()
+    b.set_rectangle(40, 30)
+    b.area("GND", [(1, 1), (39, 1), (39, 29), (1, 29)])
+    folder = FOLDER + "checked"
+    os.mkdir(folder)
+    refused(b.check_files, folder)  # the area is not filled
+    b.fill_copper()
+    refused(b.check_files, folder)  # there is none
+    b.export_layers(folder)
+    assert sorted(os.listdir(folder)) == sorted(n for n in os.listdir(folder) if n.endswith((".gbr", ".drl")))
+    assert b.check_files(folder) == []
+    b.place("R1", at=(12, 10))
+    b.fill_copper()
+    found = b.check_files(folder)
+    assert {"copper", "mask"} <= {f.kind for f in found}, found
+    moved = next(f for f in found if f.kind == "mask" and "covers" in f.text)
+    assert moved.part == "R1" and moved.weight == "error" and moved.layer == "top-mask", moved
+    assert abs(moved.at[0] - 12) < 2 and abs(moved.at[1] - 10) < 1 and moved.width > 0.5, (moved.at, moved.width)
+    b.place("R1", at=(10, 10))
+    b.fill_copper()
+    path = next(os.path.join(folder, n) for n in os.listdir(folder) if n.endswith("-copper-top.gbr"))
+    assert b.check_files([os.path.join(folder, n) for n in os.listdir(folder)]) == []
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text[:len(text) // 2])
+    found = b.check_files(folder)
+    assert [f.kind for f in found] == ["unreadable"] and found[0].file == os.path.basename(path), found

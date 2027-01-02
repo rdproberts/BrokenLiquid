@@ -12,6 +12,8 @@
 #include <QDateTime>
 #include <QStringList>
 
+#include <functional>
+
 namespace bl::board {
 
 class BoardDocument;
@@ -52,9 +54,10 @@ QString whyNoFiles(const Design& design);
 FactoryData factoryData(const Design& design, const FactoryOptions& options = {});
 std::vector<FactoryFile> factoryFiles(const Design& design, const FactoryOptions& options = {});
 
-// Into a folder that is there. Asks the document first whether its copper is as it should be. All of them or none: what has been
-// written goes again when one cannot be. Returns their paths.
-QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, FactoryOptions options = {});
+// Into a folder that is there. Asks the document first whether its copper is as it should be. All of them or none: before one is in its
+// place, all are written beside it, read back and compared with the layout (FileCheck.h), which throws with what is different.
+// `progress` is asked now and then, with how much of that is done; false: stop, and write none. Returns their paths.
+QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, FactoryOptions options = {}, const std::function<bool(int done, int total)>& progress = {});
 
 // For the other writers of fabrication/Production.h.
 std::vector<fabrication::Placement> placementsOf(const Design& design); // in board coordinates, without what is not fitted

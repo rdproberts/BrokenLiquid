@@ -1317,7 +1317,7 @@ void MainWindow::buildMenus() {
                    "tools.console", "tools.runScript", "tools.runAgain"});
     m_pluginMenu = tools->addMenu(icon(QStringLiteral("addon"), tr("Plugins")), tr("Plugins"));
     addAll(m_pluginMenu, {"tools.pluginFolder", "tools.pluginsAgain"});
-    addAll(tools, {"electrical.symbol", "board.check", "board.importParts", "board.libraryReview", "route.cuts", nullptr, "tools.options"});
+    addAll(tools, {"electrical.symbol", "board.check", "board.files.check", "board.importParts", "board.libraryReview", "route.cuts", nullptr, "tools.options"});
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QMenu* tutorials = new QMenu(tr("Tutorials"), help);
@@ -1512,7 +1512,7 @@ void MainWindow::buildCommandBar() {
     m_commandBar->setTabVisible(m_boardTab, false);
     m_layoutTab = m_commandBar->addTab(tr("Layout (Preview)"));
     m_commandBar->addGroup(m_layoutTab, {"board.layout", "board.solid"});
-    m_commandBar->addGroup(m_layoutTab, {"board.fit", "board.export"});
+    m_commandBar->addGroup(m_layoutTab, {"board.fit", "board.files.check", "board.export"});
     m_commandBar->addGroup(m_layoutTab, {"board.update", "board.compare", "board.footprint", "board.libraryReview"});
     m_commandBar->addGroup(m_layoutTab, {"board.outline.edit", "board.outline.new", "board.outline.links", "board.keepOut", "board.heightLimit", "board.equations"});
     m_commandBar->addGroup(m_layoutTab, {"board.layer.next", "board.layer.previous"});
@@ -4381,7 +4381,7 @@ void MainWindow::runDemo(const QString& demo) {
         runMarkDemo(demo);
         return;
     }
-    if (demo.startsWith(QLatin1String("layout-view"))) {
+    if (demo.startsWith(QLatin1String("layout-view")) || demo.startsWith(QLatin1String("layout-files"))) {
         runLayoutDemo(demo);
         return;
     }
@@ -6653,7 +6653,8 @@ void MainWindow::runSmokeTest(const QString& pngPath, const QString& requested) 
                 demo == QLatin1String("harness-from-table") || demo.startsWith(QLatin1String("board-3d")) ||
                 demo.startsWith(QLatin1String("hand-routing")) || demo.startsWith(QLatin1String("board-marks")) ||
                 demo.startsWith(QLatin1String("moving-cable")) || demo.startsWith(QLatin1String("harness-arrange")) ||
-                demo.startsWith(QLatin1String("outline-and-housing")) || demo.startsWith(QLatin1String("board-connectors"))) {
+                demo.startsWith(QLatin1String("outline-and-housing")) || demo.startsWith(QLatin1String("board-connectors")) ||
+                demo.startsWith(QLatin1String("layout-files"))) {
                 runDemo(demo);
             } else {
                 QTimer::singleShot(settle, this, [this, demo] { runDemo(demo); });

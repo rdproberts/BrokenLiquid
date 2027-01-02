@@ -2,6 +2,7 @@
 
 #include "board/BoardDocument.h"
 #include "board/CopperFill.h"
+#include "board/FileCheck.h"
 #include "board/Filling.h"
 #include "board/Form.h"
 #include "board/Marks.h"
@@ -13,10 +14,12 @@
 #include <QDir>
 #include <QFile>
 #include <QObject>
-#include <QSaveFile>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <future>
 #include <map>
 #include <numbers>
 #include <ranges>
@@ -346,15 +349,7 @@ public:
         if (options.made.isValid()) {
             m_made = options.made.toUTC().toString(Qt::ISODate).toStdString();
         }
-        // The same day on all layers, also when it is midnight.
-        const QString day = (options.made.isValid() ? options.made : QDateTime::currentDateTime()).date().toString(Qt::ISODate);
-        auto& title = m_design.drafting.title;
-        const auto known = std::ranges::find_if(title, [](const auto& field) { return field.name.compare(QLatin1String("Date"), Qt::CaseInsensitive) == 0; });
-        if (known == title.end()) {
-            title.push_back({.name = QStringLiteral("Date"), .value = day});
-        } else if (known->value.isEmpty()) {
-            known->value = day;
-        }
+        setDay(m_design, options.made); // the same on all layers, also when it is midnight
         resolveMarks(m_design);
         m_parts.follow(m_design);
         m_nets = netNames(m_design);
@@ -799,7 +794,33 @@ std::vector<FactoryFile> factoryFiles(const Design& design, const FactoryOptions
     return files;
 }
 
-QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, FactoryOptions options) {
+namespace {
+
+// Reads what is on the disk, and not what was meant to go there.
+void readBack(const FileCheck& check, const QDir& folder, const std::vector<FactoryFile>& files, const std::function<bool(int, int)>& progress) {
+    std::vector<BoardFile> written;
+    for (const FactoryFile& file : files) {
+        QFile in(folder.filePath(file.name));
+        if (!in.open(QIODevice::ReadOnly)) {
+            refuse(QObject::tr("%1 cannot be read again after it was written: %2").arg(file.name, in.errorString()));
+        }
+        written.push_back({file.name, in.readAll(), {}});
+    }
+    const FileReport report = check.of(written, progress);
+    if (report.findings.isEmpty()) {
+        return;
+    }
+    QStringList first;
+    for (const FileFinding& f : report.findings.first(std::min<qsizetype>(3, report.findings.size()))) {
+        first << f.text;
+    }
+    refuse(QObject::tr("The files were read back and do not show what the layout shows, so none were written. %1 This is a mistake of this program: please report it, with the board.")
+               .arg(first.join(QLatin1Char(' '))));
+}
+
+} // namespace
+
+QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, FactoryOptions options, const std::function<bool(int, int)>& progress) {
     if (const QString why = document.copper().whyNotReady(); !why.isEmpty()) {
         refuse(why);
     }
@@ -812,23 +833,33 @@ QStringList writeFactoryFiles(BoardDocument& document, const QString& folder, Fa
     if (!options.made.isValid()) {
         options.made = QDateTime::currentDateTimeUtc();
     }
-    std::vector<std::unique_ptr<QSaveFile>> open; // nothing is in its place before all are written
-    QStringList paths;
-    for (const FactoryFile& file : factoryFiles(document.design(), options)) {
-        paths << QDir(folder).filePath(file.name);
-        auto& out = open.emplace_back(std::make_unique<QSaveFile>(paths.back()));
-        if (!out->open(QIODevice::WriteOnly) || out->write(file.bytes) != file.bytes.size() || !out->flush()) {
-            refuse(QObject::tr("Cannot write %1: %2").arg(paths.back(), out->errorString()));
+    // What the files will be compared with does not come from them, so it is made meanwhile.
+    auto check = std::async(std::launch::async, [design = document.design(), own = FileCheckOptions{.origin = options.origin, .made = options.made, .own = true}] { return FileCheck(design, own); });
+    const std::vector<FactoryFile> files = factoryFiles(document.design(), options);
+    // Nothing is in its place before all are written and have been found to be right.
+    const QTemporaryDir half(QDir(folder).filePath(QStringLiteral(".unfinished-XXXXXX")));
+    if (!half.isValid()) {
+        refuse(QObject::tr("Cannot write into %1: %2").arg(folder, half.errorString()));
+    }
+    for (const FactoryFile& file : files) {
+        QFile out(half.filePath(file.name));
+        if (!out.open(QIODevice::WriteOnly) || out.write(file.bytes) != file.bytes.size() || !out.flush()) {
+            refuse(QObject::tr("Cannot write %1: %2").arg(file.name, out.errorString()));
         }
     }
-    for (std::size_t i = 0; i < open.size(); ++i) {
-        if (!open[i]->commit()) {
-            const QString why = open[i]->errorString();
-            for (std::size_t k = 0; k < i; ++k) {
-                QFile::remove(paths[static_cast<qsizetype>(k)]);
+    readBack(check.get(), QDir(half.path()), files, progress);
+    QStringList paths;
+    for (const FactoryFile& file : files) {
+        const QString path = QDir(folder).filePath(file.name);
+        std::error_code error; // this takes the place of a file that is there already
+        std::filesystem::rename(QFileInfo(half.filePath(file.name)).filesystemFilePath(), QFileInfo(path).filesystemFilePath(), error);
+        if (error) {
+            for (const QString& done : std::as_const(paths)) {
+                QFile::remove(done);
             }
-            refuse(QObject::tr("Cannot write %1: %2").arg(paths[static_cast<qsizetype>(i)], why));
+            refuse(QObject::tr("Cannot write %1: %2").arg(path, QString::fromLocal8Bit(error.message())));
         }
+        paths << path;
     }
     return paths;
 }

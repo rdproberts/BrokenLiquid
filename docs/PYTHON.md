@@ -1019,10 +1019,11 @@ A circuit board document. A preview: its file format may still change.
 - `arrange_labels(*, height=1.0, thickness=0.15, angle=0.0, values=True) -> tuple[int, list[str]]`: Puts the references of all parts that are not locked, and their values, beside them: turned the same way, off pads, holes, parts and each other. Returns how many labels that are, and the references of the parts for which there is no room and that stay as they were.
 - `check_3d(clearance=0.0, housing=None) -> list`: Checks parts against each other and an optional housing file (part or STEP, in board coordinates), which the plate must not run into either. Returns dicts with first and second (placed parts; None for the plate and the housing), gap in mm, shared volume in cubic mm, text and reason. Only pairs without a reason enter problems. Editing clears these findings.
 - `check_circuit(*, ignored=False) -> list[CircuitFinding]`: What is joined in the circuit that should not be, and open that should not be: a list of CircuitFinding, empty when all is well. ignored: with those somebody has given a reason for.
+- `check_files(files) -> list[FileFinding]`: Whether files for a factory show this board: a list of FileFinding, empty when they do. files: a folder, a ZIP file, a file, or a list of them, with the Gerber and drill files and, when they are there, the placement file and the parts list as CSV. It compares the copper of every layer, which pads are joined, the holes, the edge, the solder mask, the paste and the print. It does not say that the board will work, or that a factory can make it.
 - `compare_with_schematic() -> list[LayoutDifference]`: What the circuit and the layout say differently, as a list; empty when they have the same components on the same nets. Changes nothing.
 - `component(reference) -> BoardComponent`
 - `export(path, quality="", tolerance=None, *, parts=True, copper=False, plated=True, min_height=0.0) -> dict`: Writes the finished board to STEP, GLB, STL or 3MF. Returns a dict with path, bodies, shapes and triangles. parts=False leaves off the components. min_height omits those shorter than this many mm. copper adds thin solids by net and layer. plated keeps the STEP finish of plated bores.
-- `export_layers(folder, *, names='words', origin=None) -> list[str]`: Writes what a factory makes the board from into a folder that is there: a Gerber file for each layer, and the holes, plated and not. Returns their paths. names: "words" (board-copper-top.gbr) or "endings" (board.gtl). origin: the place (x, y) in mm that all files count from, otherwise the board's own. Raises an error, and writes nothing, when the outline is open, a copper area is out of date (see fill_copper), or a hole is as large as its pad. Not checked by making a board yet: look at the files, for instance with bl.gerber(folder), before you order.
+- `export_layers(folder, *, names='words', origin=None) -> list[str]`: Writes what a factory makes the board from into a folder that is there: a Gerber file for each layer, and the holes, plated and not. Returns their paths. names: "words" (board-copper-top.gbr) or "endings" (board.gtl). origin: the place (x, y) in mm that all files count from, otherwise the board's own. Raises an error, and writes nothing, when the outline is open, a copper area is out of date (see fill_copper), or a hole is as large as its pad. Before they are put there, they are read back and compared with the layout, as check_files does. Not checked by making a board yet: look at the files, for instance with bl.gerber(folder), before you order.
 - `export_pages(path, pages=None, *, colour=False) -> list[str]`: Saves pages of the circuit and returns the files: one .pdf with links, bookmarks and texts that can be searched, or an .svg, .dxf or .png for each page. pages: "1-3, 5", a number, a page, or a list of them. All without it.
 - `export_parts_list(path, columns: list[str] | None=None)`: Saves the parts list as a CSV file for spreadsheets, with the columns of parts_columns or these.
 - `fill_copper()`: Fills all copper areas that are not filled or out of date, and waits for it.
@@ -1346,6 +1347,20 @@ Components moved apart step by step to show how they go together. Only where the
 - `delete()`: Deletes it, collapsed.
 - `explode()`: Shows it.
 - `remove_step(index)`: Takes a step out.
+
+### FileFinding
+
+Something that files for a factory show differently from the board.
+
+- `at`: Where on the board, (x, y) in mm, or None.
+- `file`: The name of the file. Empty: it is about none, or about several.
+- `help`: What to do about it.
+- `kind`: unreadable, no-file, second-file, other-layer, misnamed, lies (mirrored, turned or moved as a whole), joined, cut, copper, net-name, hole, edge, mask, paste, print, placement or parts-list.
+- `layer`: Such as "top-copper", or None.
+- `part`: The reference of the part it is about, or None.
+- `text`
+- `weight`: "error", or "warning" when it is about print only.
+- `width`: In mm, how wide the difference is at its widest. 0: it is none of an area.
 
 ### Footprint
 

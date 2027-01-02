@@ -123,6 +123,17 @@ QString wordsOf(const Design& d, const Print& print) {
 }
 } // namespace
 
+void setDay(Design& design, const QDateTime& made) {
+    const QString day = (made.isValid() ? made : QDateTime::currentDateTime()).date().toString(Qt::ISODate);
+    auto& title = design.drafting.title;
+    const auto known = std::ranges::find_if(title, [](const auto& field) { return field.name.compare(QLatin1String("Date"), Qt::CaseInsensitive) == 0; });
+    if (known == title.end()) {
+        title.push_back({.name = QStringLiteral("Date"), .value = day});
+    } else if (known->value.isEmpty()) {
+        known->value = day;
+    }
+}
+
 Print filledIn(const Design& d, Print print) {
     resolve(d, print);
     return print;

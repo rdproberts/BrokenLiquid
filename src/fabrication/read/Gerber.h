@@ -42,6 +42,7 @@ struct Plot {
     std::vector<Shape> shapes; // plot order after expanding blocks and repeats
     std::vector<std::string> unknown;
     std::vector<std::string> legacy;
+    Length step = 0; // about the smallest step its numbers can take
     Area polygons() const;
 };
 

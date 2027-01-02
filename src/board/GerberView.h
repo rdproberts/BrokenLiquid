@@ -41,6 +41,19 @@ struct GerberView {
     void picture(const QString& path, double pixelsPerMm = 20) const;
 };
 
+// Files for the factory from folders, ZIP files and single files, with what a job file says of them, and no more read than they say.
+struct BoardFile {
+    QString name; // without the folder
+    QByteArray bytes;
+    QString job; // what the job file says it is for; mostly empty
+};
+// Those of Gerber and drilling, and tables. Of a folder, only what lies in it directly. Throws std::runtime_error when there are none.
+std::vector<BoardFile> boardFilesIn(const QStringList& paths);
+// Of one that is no table. Throws std::runtime_error when it cannot be read, as one that was cut short.
+Artwork readArtwork(const BoardFile& file);
+bool isTable(const QString& name);     // by its ending
+bool looksDrilled(const QString& name); // likewise
+
 QString gerberPatterns();
 bool gerberPath(const QString& path); // by its name alone, or a folder
 bool gerberFile(const QString& path); // and by what a text file or a folder holds

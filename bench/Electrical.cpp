@@ -129,6 +129,14 @@ add("board.factory-files", "Make the files of a board with 500 parts and four la
     r.check(files.size() == 12, "There are" + names); // all 13 but that of the unplated holes: it has none
     r.check(r.seconds < 10, "It takes more than 10 s");
 });
+add("board.factory-check", "Write, read back and compare the files of a board with 500 parts and four layers", [](Run& r) {
+    board::BoardDocument document("Board", bench::factoryBoard());
+    document.copper().fill();
+    QTemporaryDir folder;
+    QStringList files;
+    r.time([&] { files = board::writeFactoryFiles(document, folder.path()); }); // it throws when something is different
+    r.check(files.size() == 12, "Files are missing");
+}, 10'000);
 add("fabrication.gerber", "Write a layer of 50,000 strokes", [](Run& r) {
     const auto layer = bench::strokeLayer();
     std::string text;

@@ -1,9 +1,14 @@
 #include "fabrication/read/Parsing.h"
 
+#include "planar/BoxIndex.h"
+
 #include <QString>
 
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <numbers>
+#include <ranges>
 
 namespace bl::fabrication::read {
 namespace detail {
@@ -144,22 +149,49 @@ Area Shape::polygons() const {
     return Area::join(filled);
 }
 
+// Clear exposures cut what was drawn before them, and not what comes after. That only matters where shapes lie over each other, so
+// each gets the least depth that keeps its order with those: a file with a thousand changes from dark to clear has only a few.
 Area Plot::polygons() const {
-    // Coalesce runs, never reorder a clear exposure past a dark one.
-    Area image;
-    size_t i = 0;
-    while (i < shapes.size()) {
+    struct Depth {
+        std::vector<Area> dark, clear; // the clear ones cut the dark ones of this depth and of those before
+    };
+    std::vector<Depth> depths(1);
+    const bool isCut = std::ranges::any_of(shapes, &Shape::clear);
+    std::array<planar::BoxIndex, 2> where; // of the dark and the clear ones
+    std::vector<std::size_t> depthOf(shapes.size());
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
         const bool clear = shapes[i].clear;
-        std::vector<Area> batch;
-        if (!clear && !image.empty()) batch.push_back(std::move(image));
-        do {
-            auto area = shapes[i++].polygons();
-            if (!area.empty()) batch.push_back(std::move(area));
-        } while (i < shapes.size() && shapes[i].clear == clear);
-        if (clear) image = image.subtract(batch);
-        else image = Area::join(batch);
+        Area area = shapes[i].polygons();
+        if (area.empty()) {
+            continue;
+        }
+        std::size_t depth = 0;
+        if (isCut) {
+            const planar::Bounds box = area.bounds();
+            const std::vector<int> others = where[clear ? 0 : 1].meeting(box);
+            if (clear && others.empty()) {
+                continue; // it cuts nothing
+            }
+            for (const int k : others) {
+                depth = std::max(depth, depthOf[static_cast<std::size_t>(k)] + (clear ? 0 : 1));
+            }
+            where[clear ? 1 : 0].put(static_cast<int>(i), box);
+            depthOf[i] = depth;
+            if (depth == depths.size()) {
+                depths.emplace_back();
+            }
+        }
+        (clear ? depths[depth].clear : depths[depth].dark).push_back(std::move(area));
     }
-    return image;
+    std::vector<Area> left, cuts; // from the last to the first: the dark ones of a depth are cut by what is clear at theirs and later
+    for (Depth& depth : depths | std::views::reverse) {
+        std::ranges::move(depth.clear, std::back_inserter(cuts));
+        left.push_back(Area::join(depth.dark));
+        if (!cuts.empty()) {
+            left.back() = left.back().subtract(cuts);
+        }
+    }
+    return left.size() == 1 ? std::move(left.front()) : Area::join(left);
 }
 
 } // namespace bl::fabrication::read

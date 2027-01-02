@@ -165,6 +165,13 @@ void LayoutView::setRings(std::vector<planar::Point> at) {
     }
 }
 
+void LayoutView::setFound(std::vector<planar::Point> at) {
+    if (at != m_owner.found) {
+        m_owner.found = std::move(at);
+        redraw();
+    }
+}
+
 void LayoutView::showAll(const planar::Bounds& box) {
     if (box.empty()) {
         return;

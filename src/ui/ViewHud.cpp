@@ -73,6 +73,13 @@ void ViewHud::addSeparator() {
     layout()->addWidget(line);
 }
 
+void ViewHud::within(QWidget* area) {
+    m_viewport->removeEventFilter(this);
+    m_viewport = area;
+    area->installEventFilter(this);
+    reposition();
+}
+
 bool ViewHud::eventFilter(QObject* watched, QEvent* event) {
     if (watched == m_viewport && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
         reposition();
@@ -82,7 +89,7 @@ bool ViewHud::eventFilter(QObject* watched, QEvent* event) {
 
 void ViewHud::reposition() {
     adjustSize();
-    move((m_viewport->width() - width()) / 2, 6);
+    move(m_viewport->mapTo(parentWidget(), QPoint((m_viewport->width() - width()) / 2, 6)));
     raise();
 }
 

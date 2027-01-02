@@ -31,6 +31,10 @@ void click(LayoutView* view, drawing::P2 at) {
 } // namespace
 
 void MainWindow::runLayoutDemo(const QString& demo) {
+    if (demo.startsWith(QLatin1String("layout-files"))) {
+        runFilesDemo(demo);
+        return;
+    }
     Settings::global().set("ui.previewBoards", true);
     offerPreviews();
     const bool many = demo.endsWith(QLatin1String("-many"));

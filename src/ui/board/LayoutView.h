@@ -29,6 +29,7 @@ public:
     void setFillsByItself(bool on);
     bool isSlowFill() const { return m_owner.copper.filling; } // it takes so long that it is told
     void setRings(std::vector<planar::Point> at); // round pads that a dialog speaks of
+    void setFound(std::vector<planar::Point> at); // differences between the files for a factory and the board
     void centreOn(planar::Point at);
     void showAll(const planar::Bounds& box); // moves the board, or shows all of it, if some of this cannot be seen
 

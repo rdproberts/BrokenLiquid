@@ -44,6 +44,26 @@ TEST(FabricationRead, AperturesHolesAndClear) {
     EXPECT_EQ(clear.polygons().area(), 14e12);
 }
 
+// Dark and clear shapes by chance, over each other and beside each other: the picture is the one that comes of taking them one by one.
+TEST(FabricationRead, ClearCutsOnlyWhatIsThereBefore) {
+    std::mt19937 random(188);
+    const auto any = [&](int low, int high) { return std::uniform_int_distribution(low, high)(random); };
+    for (int round = 0; round < 200; ++round) {
+        Plot plot;
+        Area expected;
+        const int count = any(1, 40), room = any(2, 30);
+        for (int i = 0; i < count; ++i) {
+            const Point low{any(0, room) * 500'000, any(0, room) * 500'000};
+            const Area area = any(0, 3) ? Area::rectangle(low, low + Point{any(1, 8) * 500'000, any(1, 8) * 500'000}) : Area::circle(low, any(1, 6) * 300'000);
+            const bool clear = any(0, 1) == 1;
+            plot.shapes.push_back({.clear = clear, .mask = std::make_shared<const Area>(area)});
+            expected = clear ? expected.subtract(area) : Area::join(std::vector{expected, area});
+        }
+        const Area made = plot.polygons();
+        EXPECT_TRUE(made.subtract(expected).offset(-5).empty() && expected.subtract(made).offset(-5).empty()) << round;
+    }
+}
+
 TEST(FabricationRead, AttributesAndLegacyComments) {
     const auto p = gerber(metric +
         "%TF.FileFunction,Copper,L2,Bot*%%TA.AperFunction,ViaPad*%%ADD10C,1*%%TD.AperFunction*%"

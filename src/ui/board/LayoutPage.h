@@ -59,6 +59,7 @@ public:
     std::optional<board::AreaDraft> draft; // likewise
     std::optional<board::RouteDraft> route; // what is drawn or dragged
     std::vector<planar::Point> rings;      // round pads that a dialog speaks of
+    std::vector<planar::Point> found;      // by a check of the files for a factory
     board::CopperMarks copper;             // which areas are out of date
     QColor alarm{255, 92, 72};             // round what is wrong or not on the board
 
@@ -148,6 +149,11 @@ public:
         }
         if (route) {
             board::paint(p, whole, *route, alarm);
+        }
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(alarm, 2.0));
+        for (const planar::Point& place : found) {
+            p.drawEllipse(pixel(place), 6.0, 6.0);
         }
         for (const planar::Point& ring : rings) {
             p.setBrush(Qt::NoBrush);

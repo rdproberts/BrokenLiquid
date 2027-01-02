@@ -16,6 +16,7 @@ public:
     void addCommand(const QString& id);
     void addFlyout(const QString& iconName, const QString& tooltip, const QStringList& ids);
     void addSeparator();
+    void within(QWidget* area); // at the top of this instead, which is somewhere in the same view
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
