@@ -1293,11 +1293,13 @@ A wiring project. Lists are snapshots with stable string ids.
 - `import_connections(path, *, preview=False) -> dict`: Import a connection CSV in one undo step, matching by wire number or by both ends. Return added, changed and unchanged wire numbers, new devices and new pins of known devices. preview=True leaves the project alone.
 - `import_wiring(path, *, devices=None, nets=None, preview=False) -> dict`: Read a netlist, line harness or harness YAML by content. Returns the format, available devices and nets, changes and notes. For netlists, select devices and nets by name (default all). Three or more selected pins on one net meet at a splice. preview=True leaves the project alone.
 - `link_assembly(assembly)`: Link a saved assembly or its path. Pass None to unlink.
+- `move_in_diagram(id, *, side="", row=0, page=0)`: Move a box or wire by diagram item id or choose a pin side (left or right). Page and row start at 1. Zero leaves that position alone.
 - `name_signal(anchor, name)`: Name a signal at a pin or splice id. An empty name clears the label.
 - `report(name, *, csv=None, pdf=None) -> list[list[str]]`: Return the current rows, headings first. Optionally write CSV or paged PDF. Use 'wire lengths' for totals by type. Missing or out-of-date harness cuts and unknown masses leave blanks.
 - `save_report(name, source, *, columns=None, order=None, group_by=None, sums=None, filter="", page_rows=30)`: Save a named report based on a preset. Lists use column headings. Prefix an order key with - for descending. Filter by text or Column=value. Rows of one group become one, with sums and their Count. Sums without grouping give one total. Choose 1 to 30 rows per sheet.
 - `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
 - `update_harness(part: Part)`: Refresh the open harness from the table as one undoable part edit. Save the part to keep the change.
+- `wiring_diagram(path=None, *, review=False, reset=False) -> dict`: Lay out the project, keeping previous positions by id. Returns pages (count), items and files. Pages and rows start at 1. Pin rows are relative to their box. Give a PDF, SVG or DXF path to export. review clears new marks and reset starts a fresh layout.
 
 ### ExplodedView
 

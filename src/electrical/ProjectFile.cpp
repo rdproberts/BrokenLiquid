@@ -173,6 +173,13 @@ nlohmann::json toJson(const Project& p) {
     j["units"] = {{"system", units::systemName(p.units.system)}, {"decimals", p.units.decimals},
                   {"angleDecimals", p.units.angleDecimals}};
     if (p.cuts != route::CutOptions{}) j["cuts"] = doc::cutJson(p.cuts);
+    if (p.diagram) {
+        auto& layout = j["diagram"] = json::array();
+        for (const auto& [key, place] : p.diagram->asKeyValueRange()) {
+            layout.push_back({{"id", text(key)}, {"page", place.page}, {"column", place.column},
+                              {"row", place.row}, {"box", reference(place.box)}, {"fresh", place.fresh}});
+        }
+    }
     for (const auto& [name, spec] : p.reports.asKeyValueRange()) {
         const auto words = [](const auto& values) {
             return list(values, [](const QString& s) { return text(s); });
@@ -221,6 +228,17 @@ Project projectFrom(const nlohmann::json& j) {
     if (integer(need(j, "schema")) != schema) refuse("This wiring project uses an unknown schema.");
     Project p;
     if (j.contains("cuts")) p.cuts = doc::readCut(j.at("cuts"));
+    if (j.contains("diagram")) {
+        p.diagram.emplace();
+        each(j, "diagram", [&](const json& r) {
+            const auto key = id(r, "id");
+            DiagramPlace at{integer(need(r, "page")), integer(need(r, "column")), integer(need(r, "row")),
+                            optionalId(r, "box"), value(r, "fresh", false)};
+            if (p.diagram->contains(key) || at.column > 1 || at.row >= 36 || at.page > 9999)
+                refuse("Invalid wiring diagram position.");
+            p.diagram->insert(key, at);
+        });
+    }
     each(j, "reports", [&](const json& r) {
         saveReport(p, string(r, "name"), {string(r, "source"), strings(r, "columns"), strings(r, "order"),
                                          strings(r, "groups"), strings(r, "sums"), string(r, "filter"),

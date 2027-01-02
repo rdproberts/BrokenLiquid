@@ -5,6 +5,7 @@
 #include "doc/Archive.h"
 #include "doc/Thumbnail.h"
 #include "electrical/Json.h"
+#include "electrical/WiringDiagram.h"
 
 #include <QDir>
 #include <QFile>
@@ -55,17 +56,33 @@ bool WiringDocument::transact(const QString& label, const std::function<bool(Pro
     if (!change(next)) return false;
     next.id = fileId();
     checkProject(next);
+    if (next.diagram) next.diagram = arrangeDiagram(next);
     m_history.push(label.toStdString(), m_project, next);
     show(std::move(next));
     return true;
 }
 
+void WiringDocument::keepDiagram() {
+    if (!m_project.diagram) m_project.diagram = arrangeDiagram(m_project);
+}
+
+namespace {
+// A step from before the diagram was first looked at has no places. It gets those of now.
+Project placed(Project step, const Project& now) {
+    if (!step.diagram && now.diagram) {
+        step.diagram = now.diagram;
+        step.diagram = arrangeDiagram(step);
+    }
+    return step;
+}
+} // namespace
+
 void WiringDocument::undo() {
-    if (canUndo()) show(m_history.undo());
+    if (canUndo()) show(placed(m_history.undo(), m_project));
 }
 
 void WiringDocument::redo() {
-    if (canRedo()) show(m_history.redo());
+    if (canRedo()) show(placed(m_history.redo(), m_project));
 }
 
 void WiringDocument::joinUndo(size_t mark, const QString& label) {

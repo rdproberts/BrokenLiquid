@@ -18,6 +18,9 @@ public:
     const Connections& connections() const { return m_connections; }
     const QString& assemblyProblem() const { return m_problem; }
     bool transact(const QString& label, const std::function<bool(Project&)>& change);
+    // Keeps the places a wiring diagram is first drawn at, so that later edits leave it as it was seen. Looking at it is no
+    // change of the project: there is no undo step, and nothing to save.
+    void keepDiagram();
 
     Units units() const override { return m_project.units; }
     QUuid fileId() const override { return m_project.id; }

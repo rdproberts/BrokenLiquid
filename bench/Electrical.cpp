@@ -531,6 +531,12 @@ add("electrical.read-harness", "Read the text of 5,000 connections", [](Run& r) 
             "The harness has lost connections");
 });
 
+add("electrical.diagram", "Lay out and draw 200 wires with their connector boxes", [](Run& r) {
+    const auto project = bench::wiringRack();
+    electrical::WiringDiagram diagram;
+    r.time([&] { diagram = electrical::wiringDiagram(project); });
+    r.check(bench::rackComplete(diagram), "Lost a pin or wire in the wiring diagram");
+});
 add("electrical.reports", "Build all reports for 5,000 wires", [](Run& r) {
     const auto project = bench::wiringProject();
     size_t lines = 0;

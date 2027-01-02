@@ -1,6 +1,9 @@
 #pragma once
 
 #include "electrical/Project.h"
+#include "electrical/WiringDiagram.h"
+
+#include <algorithm>
 
 namespace bl::bench {
 
@@ -38,6 +41,35 @@ inline bool runsJoined(const electrical::Project& p, const electrical::Connectio
     return result.groups.size() == 100 && joined && single && single->wires.empty() &&
            joined->wires.size() == 100 && joined->pins.size() == 101 && joined->name == "Bus1" &&
            joined == result.of(p.wires[0].id);
+}
+
+inline electrical::Project wiringRack(int pairs = 10, int pins = 20) {
+    electrical::Project p;
+    for (int i = 0; i < pairs; ++i) {
+        electrical::Device a, b;
+        a.tag = "J" + QString::number(2*i + 1);
+        b.tag = "J" + QString::number(2*i + 2);
+        for (int j = 1; j <= pins; ++j) {
+            const auto number = QString::number(j);
+            a.pins.append(electrical::DevicePin{.number=number, .name="Out"});
+            b.pins.append(electrical::DevicePin{.number=number, .name="In"});
+            auto& w = p.wires.emplaceBack();
+            w.number = "W" + QString::number(p.wires.size());
+            w.from = a.pins.last().id;
+            w.to = b.pins.last().id;
+            w.colour = j % 2 ? electrical::kGreenYellow : electrical::WireColour{electrical::Colour::White};
+            w.size = electrical::WireSize{.value=0.75};
+        }
+        p.devices << a << b;
+    }
+    return p;
+}
+
+inline bool rackComplete(const electrical::WiringDiagram& diagram) {
+    using electrical::DiagramKind;
+    return diagram.pages.size() > 1 &&
+           std::ranges::count(diagram.parts, DiagramKind::Wire, &electrical::DiagramPart::kind) == 200 &&
+           std::ranges::count(diagram.parts, DiagramKind::Pin, &electrical::DiagramPart::kind) == 400;
 }
 
 } // namespace bl::bench

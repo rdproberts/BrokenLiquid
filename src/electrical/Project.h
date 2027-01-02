@@ -84,6 +84,16 @@ struct ReportSpec {
     bool operator==(const ReportSpec&) const = default;
 };
 
+// Only positions and review marks belong to the diagram. A pin has a row relative to its box.
+// A large device can continue in another box on another sheet.
+struct DiagramPlace {
+    int page = 0, column = 0, row = 0;
+    QUuid box;
+    bool fresh = false;
+    bool operator==(const DiagramPlace&) const = default;
+};
+using DiagramLayout = QMap<QUuid, DiagramPlace>;
+
 struct Project {
     QUuid id = QUuid::createUuid();
     FileLink assembly;
@@ -100,6 +110,7 @@ struct Project {
     Units units;
     route::CutOptions cuts;
     QMap<QString, ReportSpec> reports;
+    std::optional<DiagramLayout> diagram;
 };
 
 struct Signal {
