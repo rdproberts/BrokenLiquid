@@ -848,6 +848,10 @@ struct BuiltConnection {
     double straight = 0.0, largest = 0.0;
     std::vector<BuiltPin> pins; // none in a clip
     double allowance = 0;
+    // Of a connector on a circuit board: the board's feature, which makes one for each, and the reference, "J1".
+    QUuid owner;
+    QUuid part; // the body of the connector
+    QString name;
 };
 // A thread of a tapped hole or shaft: from `axis`'s location `length` along it.
 struct BuiltThread {
@@ -1224,6 +1228,27 @@ struct PartModel {
             return s ? s->name : f.name;
         }
         return f.name;
+    }
+    const BuiltConnection* connection(const QUuid& id) const {
+        for (const BuiltConnection& c : connections) {
+            if (c.id == id) {
+                return &c;
+            }
+        }
+        return nullptr;
+    }
+    // What a reference point, a coordinate system or a connection point comes from, which for the connectors of a board is the
+    // board, and what people call it.
+    const Feature* makerOf(const QUuid& datum) const {
+        const BuiltConnection* c = connection(datum);
+        return feature(c && !c->owner.isNull() ? c->owner : datum);
+    }
+    QString datumName(const QUuid& datum) const {
+        if (const BuiltConnection* c = connection(datum); c && !c->name.isEmpty()) {
+            return c->name;
+        }
+        const Feature* f = makerOf(datum);
+        return f ? featureName(*f) : QString();
     }
 };
 

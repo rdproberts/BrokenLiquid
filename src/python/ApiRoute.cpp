@@ -82,20 +82,20 @@ struct Run {
             }
         }
         if (value) {
-            const doc::Feature* feature = nullptr;
+            QUuid point;
             if (py::isinstance<PyFeature>(value)) {
                 auto f = value.cast<PyFeature>();
-                if (f.part.part().model().fileId == doc->fileId) feature = doc->feature(f.id);
+                if (f.part.part().model().fileId == doc->fileId) point = f.id;
             } else if (py::isinstance<py::str>(value)) {
                 const auto name = q(py::cast<std::string>(value));
-                for (const auto& f : doc->features) {
-                    if (f.name == name) feature = &f;
+                for (const auto& c : doc->connections) {
+                    if (doc->datumName(c.id) == name) point = c.id;
                 }
             }
-            if (!feature) throw Error("Choose a connection point, a clip or a point (x, y, z).");
-            node.connection = feature->id;
-            const auto c = std::ranges::find(doc->connections, feature->id, &doc::BuiltConnection::id);
-            if (c == doc->connections.end()) throw Error("Choose a built connection point or clip.");
+            if (point.isNull()) throw Error("Choose a connection point, a clip or a point (x, y, z).");
+            node.connection = point;
+            const auto* c = doc->connection(point);
+            if (!c) throw Error("Choose a built connection point or clip.");
             node.kind = end ? RouteNode::Kind::Pin : RouteNode::Kind::Clip;
             if (end && node.pin.isEmpty() && c->pins.size() == 1) node.pin = c->pins.front().number;
             if (!end && !node.pin.isEmpty()) throw Error("A clip has no pin number.");

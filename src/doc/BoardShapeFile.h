@@ -1,6 +1,6 @@
 #pragma once
 
-#include "doc/BoardShape.h"
+#include "doc/BoardConnectors.h"
 
 #include <nlohmann/json.hpp>
 
@@ -46,7 +46,16 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardOptions, withParts, bottomU
                                                defaultHeight, heights, modelFolder, plate, idfLibrary)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardLink, path, checksum, modified, options, messages, libraryChecksum)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardShape::Hole, name, at, diameter, plated, sourceId, reference, owner)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BoardShape::Pin, number, signal, at)
+inline void to_json(nlohmann::json& j, const BoardShape::Pin& p) {
+    j = {{"number", p.number}, {"signal", p.signal}, {"at", p.at}};
+    if (!p.name.empty()) j["name"] = p.name;
+}
+inline void from_json(const nlohmann::json& j, BoardShape::Pin& p) {
+    j.at("number").get_to(p.number);
+    j.at("signal").get_to(p.signal);
+    j.at("at").get_to(p.at);
+    p.name = j.value("name", std::string());
+}
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoardShape::Placement, reference, value, at, angle, bottom,
                                                height, low, high, body, pins, sourceId, kind, key, guessed, profile, offset)
 
@@ -56,6 +65,7 @@ inline void to_json(nlohmann::json& j, const BoardShape& board) {
     if (board.link) j["link"] = *board.link;
     if (!board.plateFaces.empty()) j["plateFaces"] = board.plateFaces;
     if (!board.showAreas) j["showAreas"] = false;
+    for (const auto& [part, way] : board.connectors) j["connectors"][part] = boardWayNames.at(static_cast<std::size_t>(way));
 }
 
 inline void from_json(const nlohmann::json& j, BoardShape& board) {
@@ -68,6 +78,11 @@ inline void from_json(const nlohmann::json& j, BoardShape& board) {
     if (j.contains("link")) board.link = j.at("link").get<BoardLink>();
     if (j.contains("plateFaces")) j.at("plateFaces").get_to(board.plateFaces);
     board.showAreas = j.value("showAreas", true);
+    if (j.contains("connectors")) {
+        for (const auto& [part, way] : j.at("connectors").items()) {
+            if (const auto known = boardWay(way.get<std::string>())) board.connectors[part] = *known;
+        }
+    }
 }
 
 inline QString boardModelFile(const QUuid& feature, size_t index) {

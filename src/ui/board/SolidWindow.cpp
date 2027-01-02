@@ -5,10 +5,12 @@
 #include "board/Taken.h"
 #include "ui/CommandRegistry.h"
 #include "ui/DocumentView.h"
+#include "ui/FeatureTreePanel.h"
 #include "ui/MainWindow.h"
 #include "ui/board/BoardColorsDialog.h"
 #include "ui/board/BoardPage.h"
 #include "ui/board/BoardTreePanel.h"
+#include "ui/board/ConnectorsDialog.h"
 #include "ui/board/FinishDialogs.h"
 #include "ui/board/LayoutView.h"
 #include "ui/board/SolidPage.h"
@@ -55,6 +57,8 @@ void MainWindow::registerSolid() {
             [this] { exportDocument(true); });
     command("board.fit", tr("3D Check…"), "interference", {}, tr("Check the fit between parts and against a housing"),
             [this] { if (auto* d = activeBoard()) showFitCheck(this, *d); });
+    command("board.connectors", tr("Board Connectors…"), "connection-point", {}, tr("Say which parts are connectors and which way their wires leave"),
+            [this] { chooseBoardConnectors(); });
     const auto change = [this](bool PrintShown::*what) {
         return [this, what] {
             PrintShown shown = printShown();
@@ -146,6 +150,10 @@ void MainWindow::updateSolidCommands() {
     action("board.colors")->setEnabled(page && !page->sketching());
     action("board.export")->setEnabled(page && !page->sketching());
     action("board.fit")->setEnabled(page && !page->sketching());
+    const auto* part = activeDocument();
+    const bool linked = part && !page && std::ranges::any_of(part->model().features, [](const auto& f) { return bool(f.board); });
+    action("board.connectors")->setVisible(page || linked);
+    action("board.connectors")->setEnabled(linked || (page && !page->sketching()));
     action("board.solid.copper")->setChecked(printShown().copper);
     action("board.solid.print")->setChecked(printShown().print);
     action("board.solid.areas")->setChecked(printShown().areas);
@@ -153,6 +161,50 @@ void MainWindow::updateSolidCommands() {
         for (const char* id : kViewCommands) {
             action(id)->setEnabled(true);
         }
+    }
+}
+
+void MainWindow::chooseBoardConnectors() {
+    BoardPage* page = m_activeView ? m_activeView->board() : nullptr;
+    if (page && !page->showsSolid()) {
+        showSolid(m_activeView);
+        if (!page->showsSolid()) {
+            return;
+        }
+    }
+    const doc::PartModel* model = page ? &activeBoard()->solid().model() : activeDocument() ? &activeDocument()->model() : nullptr;
+    if (!model) {
+        return;
+    }
+    const doc::Feature* feature = nullptr;
+    for (const auto& f : model->features) {
+        if (f.board && (!feature || f.id == m_tree->selectedFeature())) {
+            feature = model->feature(f.id);
+        }
+    }
+    if (!feature) {
+        return;
+    }
+    const QUuid id = feature->id;
+    const auto before = feature->board->connectors;
+    DocumentView* view = page ? page->solidPage()->view() : m_activeView.data();
+    ConnectorsDialog dialog(*feature->board, id, *view->viewer(), this);
+    if (dialog.exec() != QDialog::Accepted || dialog.choices() == before) {
+        return;
+    }
+    if (page) {
+        activeBoard()->transact(tr("Board Connectors"), [&](board::Design& design) {
+            for (const auto& [part, way] : before) design.connectors.remove(QString::fromStdString(part));
+            for (const auto& [part, way] : dialog.choices()) design.connectors.insert(QString::fromStdString(part), way);
+            return true;
+        });
+    } else if (auto* part = activeDocument()) {
+        part->transact(tr("Board Connectors"), [&](doc::PartModel& now) {
+            auto next = std::make_shared<doc::BoardShape>(*now.feature(id)->board);
+            next->connectors = dialog.choices();
+            now.feature(id)->board = next;
+            return true;
+        });
     }
 }
 

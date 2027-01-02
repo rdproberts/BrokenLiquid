@@ -478,6 +478,21 @@ add("board.solid-print", "One more of 20,000 tracks, and the copper and print of
     r.check(after > before && board.solid.part()->bodies.size() == board.before->bodies.size(), "The track is not there");
 });
 
+add("board.connectors", "A board with 40 connectors of 20 pins is read for a wiring project, and compared with what that knew", [](Run& r) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("plugs.blpcb");
+    bench::ConnectorBoard made(40, 20);
+    electrical::Project project;
+    const auto device = project.devices.emplaceBack().id;
+    project = electrical::updateBoard(project, device, board::connectorPins(made.design));
+    made.swap(3, 1, 2);
+    const bool saved = board::saveDesign(made.design, path);
+    QString error;
+    QList<electrical::BoardChange> changes;
+    r.time([&] { changes = electrical::boardChanges(project, device, board::connectorPins(path, error)); });
+    r.check(saved && project.devices.front().pins.size() == 800 && changes.size() == 2, "The swap was not found");
+});
+
 add("route.along", "Route 200 wires on 300 prepared stretches", [](Run& r) {
     auto model = bench::loomPaths();
     route::Allocation result;

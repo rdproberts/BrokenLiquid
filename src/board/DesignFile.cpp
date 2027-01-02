@@ -4,6 +4,7 @@
 #include "board/Component.h"
 #include "board/Filling.h"
 #include "board/Taken.h"
+#include "doc/BoardConnectors.h"
 #include "doc/Archive.h"
 #include "electrical/Json.h"
 
@@ -83,6 +84,9 @@ json settingsJson(const Design& design) {
     if (json rules = toJson(design.circuitRules); !rules.empty()) {
         out["circuitCheck"] = std::move(rules);
     }
+    for (const auto& [part, way] : design.connectors.asKeyValueRange()) {
+        out["connectors"][part.toStdString()] = doc::boardWayNames.at(static_cast<std::size_t>(way));
+    }
     return out;
 }
 
@@ -100,6 +104,13 @@ void readSettings(const json& j, Design& design) {
     }
     if (j.contains("circuitCheck")) {
         design.circuitRules = circuitRulesFrom(j.at("circuitCheck"));
+    }
+    if (j.contains("connectors")) {
+        for (const auto& [part, way] : j.at("connectors").items()) {
+            if (const auto known = doc::boardWay(way.get<std::string>())) {
+                design.connectors.insert(QString::fromStdString(part), *known);
+            }
+        }
     }
     if (j.contains("fits")) {
         for (const auto& fit : j.at("fits")) {

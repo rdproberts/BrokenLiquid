@@ -76,7 +76,8 @@ QString loopMessage() {
 // face the remembered list of projected edges is an output, not another input.
 int maker(const doc::PartModel& part, const Link& r) {
     if (!r.datum.feature.isNull() || !r.plane.isNull()) {
-        return part.featureIndex(r.datum.feature.isNull() ? r.plane : r.datum.feature);
+        const auto* made = part.makerOf(r.datum.feature.isNull() ? r.plane : r.datum.feature);
+        return made ? part.featureIndex(made->id) : -1;
     }
     const auto origin = [&](const std::string& name) {
         for (size_t i = 0; i < part.features.size(); ++i) {
@@ -373,33 +374,32 @@ QString routeGuide(const AssemblyModel& a, const Component& owner, Link& link, d
         name += QLatin1Char('/') + c->name;
     }
     const auto& part = *c->part;
-    const auto* feature = part.feature(node.connection);
+    auto id = node.connection;
     auto number = node.pin;
     if (replaced) {
         const doc::BuiltConnection* candidate = nullptr;
         int best = 0;
         for (const auto& connection : part.connections) {
             if ((connection.kind == doc::ConnectionKind::Clip) != clip) continue;
-            const auto* f = part.feature(connection.id);
-            if (!f) continue;
-            int score = connection.id == node.connection ? 3 : part.featureName(*f) == link.datumName ? 2 : 1;
+            int score = connection.id == node.connection ? 3 : part.datumName(connection.id) == link.datumName ? 2 : 1;
             if (score >= best) {
                 candidate = score == best ? nullptr : &connection;
                 best = score;
             }
         }
         if (!candidate) return missing();
-        feature = part.feature(candidate->id);
+        id = candidate->id;
         if (!clip && std::ranges::find(candidate->pins, number, &doc::BuiltPin::number) == candidate->pins.end()) {
             if (node.pinName.isEmpty() ||
                 std::ranges::count(candidate->pins, node.pinName, &doc::BuiltPin::name) != 1) return missing();
             number = std::ranges::find(candidate->pins, node.pinName, &doc::BuiltPin::name)->number;
         }
     }
+    const auto* feature = part.makerOf(id);
     if (!feature || feature->suppressed || feature->state == doc::FeatureState::Error ||
         feature->state == doc::FeatureState::RolledBack) return missing();
     auto updated = node;
-    updated.connection = feature->id;
+    updated.connection = id;
     updated.pin = number;
     const auto& connections = feature->after ? feature->after->connections : part.connections;
     if (!doc::locateRouteNode(updated, connections, placement).isEmpty()) return missing();
@@ -413,8 +413,8 @@ QString routeGuide(const AssemblyModel& a, const Component& owner, Link& link, d
     link.component = name;
     link.sourceFile = a.component(link.source)->fileId;
     link.inside = std::move(path);
-    link.datumName = part.featureName(*feature);
-    link.datum.feature = feature->id;
+    link.datumName = part.datumName(id);
+    link.datum.feature = id;
     node = std::move(updated);
     return {};
 }
@@ -578,8 +578,8 @@ QString resolve(const AssemblyModel& a, const Component& owner, doc::PartModel& 
             return QObject::tr("The point or coordinate system is gone. Pick another reference.");
         }
         plane = axes->Transformed(transform);
-        if (const auto* feature = leaf->part->feature(r.datum.feature)) {
-            r.datumName = leaf->part->featureName(*feature);
+        if (const auto name = leaf->part->datumName(r.datum.feature); !name.isEmpty()) {
+            r.datumName = name;
         }
     } else if (r.standard >= 0 && r.standard < 3) {
         plane = doc::standardPlane(r.standard).Transformed(transform);

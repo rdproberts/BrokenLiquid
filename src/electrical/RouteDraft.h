@@ -16,6 +16,7 @@ struct RoutePick {
     std::optional<doc::ExternalReference> source;
     TopoDS_Shape face; // drag constraint for this edit
     QString label;
+    QString group; // the connector on a board that the pin belongs to, "J1"
 };
 
 struct RouteDraft {

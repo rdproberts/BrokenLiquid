@@ -1,5 +1,7 @@
 #include "board/SolidBoard.h"
 
+#include "board/Connectors.h"
+
 #include "board/BodyModel.h"
 #include "board/Component.h"
 #include "board/DesignFile.h"
@@ -281,7 +283,7 @@ std::vector<BoardShape::Item> itemsOf(const Design& design) {
 bool sameBoard(const BoardShape& a, const BoardShape& b) {
     return a.thickness == b.thickness && a.outline == b.outline && a.cutouts == b.cutouts && a.holes == b.holes &&
            a.placements == b.placements && a.areas == b.areas && a.bodies == b.bodies && a.finish == b.finish && a.items == b.items &&
-           a.notes == b.notes && a.remark == b.remark && a.withoutPlate == b.withoutPlate;
+           a.notes == b.notes && a.remark == b.remark && a.withoutPlate == b.withoutPlate && a.connectors == b.connectors;
 }
 
 // Whether copper, mask and print look the same. What the layout shows of a part comes from its component and its footprint.
@@ -441,7 +443,12 @@ std::shared_ptr<const BoardShape> SolidBoard::shapeOf() {
         const int order = compareNames(a.as.reference, b.as.reference);
         return order != 0 ? order < 0 : a.placement->id < b.placement->id;
     });
-    const QHash<QUuid, QString> nets = netNames(design);
+    QHash<QUuid, QString> nets = netNames(design);
+    for (const Net& net : design.circuit.nets) {
+        if (!net.given) {
+            nets.remove(net.id); // the number it has in its name changes with every edit
+        }
+    }
     std::set<std::string> keys;
     QStringList blocks, faults;
     for (const auto& [as, p, c] : placed) {
@@ -486,9 +493,16 @@ std::shared_ptr<const BoardShape> SolidBoard::shapeOf() {
         item.bottom = p->place.bottom;
         // A board turns its parts over front to back, a layout left to right: half a turn lies between the two.
         item.angle = turnOf(p->place.bottom ? p->place.angle + 180.0 : p->place.angle);
+        const QHash<QString, QString> names = c ? padNames(design, *c) : QHash<QString, QString>();
+        if (const auto way = design.connectors.constFind(QString::fromStdString(item.key)); way != design.connectors.cend()) {
+            out->connectors[item.key] = *way;
+        } else if (c && isPlug(design, *c)) {
+            out->connectors[item.key] = doc::BoardWay::Yes;
+        }
         for (std::size_t i = 0; i < pads.size(); ++i) {
             if (!pads[i].pad.number.isEmpty()) {
-                item.pins.push_back({pads[i].pad.number.toStdString(), nets.value(pads[i].net).toStdString(), footprint.pads[pads[i].index].at});
+                item.pins.push_back({pads[i].pad.number.toStdString(), nets.value(pads[i].net).toStdString(), footprint.pads[pads[i].index].at,
+                                     names.value(pads[i].pad.number).toStdString()});
             }
         }
         if (kind.body) {

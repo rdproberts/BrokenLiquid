@@ -76,6 +76,23 @@ The housing must stand where it belongs in the board's own coordinates: the unde
 lies at height 0. The plate may rest on posts, so for the plate only an overlap counts.
 What you found acceptable between two parts can be ignored with a reason. It is saved with the board.
 
+## Connectors, cables and wiring
+
+Parts called J, P, X, CN or CON, and parts whose footprint is a connector, offer their pins to cables. In an
+assembly each pin has its place, its number and the signal it carries on the board. With a board open in 3D or
+a part that holds a board from a file, [Board Connectors](command:board.connectors) lists them. Arrows show
+which way their wires leave. Put right there what was worked out wrongly. It is saved once, with the board.
+
+In a wiring project, **Add Board** takes the board as one device. Its pins are called `J1.3`, so a wire goes
+from `A1.J1.3` to another pin, and the signal comes from the circuit. The project keeps what it read last and
+opens without the board.
+
+When the board changes, its device and pins are marked **out of date**. **Update from Board** lists which pins
+carry another signal, have another number or are gone, with the wires on them. Look at those wires first: they
+stay where they are. A pin that is gone stays in the project until no wire is left on it.
+
+## Hand it out
+
 [Export Board](command:board.export) writes the board with its parts as STEP, GLB, STL and other 3D formats.
 
 - Leave the parts out for the bare plate, or only those below a height to keep the file small.

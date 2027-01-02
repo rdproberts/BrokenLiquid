@@ -186,6 +186,7 @@ Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemb
     for (const auto& area : before.areas)
         if (!area.sketch.isNull()) after->areas.push_back(area);
     after->showAreas = before.showAreas;
+    after->connectors = before.connectors;
     Lost lost;
     std::set<string> used{"top", "bottom"};
     for (const auto& hole : before.holes) used.insert(hole.name);
@@ -217,7 +218,7 @@ Snapshot previewReload(const doc::PartModel& part, const QUuid& id, const Assemb
               const bool shape = a.profile != b.profile || (a.profile.empty() && a.body != b.body);
               if (shape) lost[a.identity()] = a.reference;
               if (!std::ranges::equal(a.pins, b.pins, [](const auto& x, const auto& y) {
-                      return x.number == y.number && x.signal == y.signal && x.at == y.at;
+                      return x.number == y.number && x.name == y.name && x.signal == y.signal && x.at == y.at;
                   })) parts << QObject::tr("%1 pins or nets changed").arg(name);
               if (shape || a.low != b.low || a.high != b.high || a.height != b.height || a.offset != b.offset)
                   parts << QObject::tr("%1 shape changed").arg(name);

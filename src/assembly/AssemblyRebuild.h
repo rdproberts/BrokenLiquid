@@ -17,6 +17,10 @@
 #include <optional>
 #include <vector>
 
+namespace bl::doc {
+struct BoardPin; // BoardConnectors.h
+}
+
 namespace bl::assembly {
 
 // Built parts by file, shared by every component (and every assembly) that uses the file. An assembly
@@ -75,6 +79,8 @@ struct PartReader {
     QString icon;
     std::function<std::shared_ptr<const doc::PartModel>(const QString& path, QString& error)> read; // built; null: `error`
     std::function<QUuid(const QString& path)> fileId;
+    // Of a circuit board: the pins of its connectors, for wiring, quicker than `read`. `error`: it could not be read.
+    std::function<std::vector<doc::BoardPin>(const QString& path, QString& error)> boardPins = {};
 };
 void addPartReader(PartReader reader);                // in place of the one with its extension
 const PartReader* partReaderFor(const QString& path); // null: a file of ours, or none that is known

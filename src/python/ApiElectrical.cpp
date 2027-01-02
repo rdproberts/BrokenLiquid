@@ -52,6 +52,12 @@ std::vector<std::string> keys(const QList<QUuid>& ids) {
     return result;
 }
 
+std::vector<std::string> strings(const QStringList& list) {
+    std::vector<std::string> out;
+    for (const auto& s : list) out.push_back(u8(s));
+    return out;
+}
+
 FileLink linkTo(const py::object& value) {
     if (value.is_none()) return {};
     const auto* d = py::isinstance<PyAssembly>(value) ? &value.cast<const PyAssembly&>().get() : nullptr;
@@ -260,20 +266,21 @@ void defineElectrical(py::module_& m) {
         .def_property_readonly("devices", [](const PyElectrical& d) {
             py::list rows;
             for (const auto& item : d.project().devices) {
-                rows.append(py::dict("id"_a=key(item.id), "tag"_a=u8(item.tag), "part_number"_a=u8(item.partNumber)));
+                rows.append(py::dict("id"_a=key(item.id), "tag"_a=u8(item.tag), "part_number"_a=u8(item.partNumber),
+                                     "board"_a=u8(item.board.path)));
             }
             return rows;
-        }, "Devices as dictionaries of id, tag and part_number.")
+        }, "Devices as dictionaries of id, tag, part_number and board, the file of a circuit board or empty.")
         .def_property_readonly("pins", [](const PyElectrical& d) {
             py::list rows;
             for (const auto& device : d.project().devices) {
                 for (const auto& pin : device.pins) {
                     rows.append(py::dict("id"_a=key(pin.id), "device"_a=key(device.id), "number"_a=u8(pin.number),
-                                         "name"_a=u8(pin.name), "kind"_a=keyOf(pin.kind)));
+                                         "name"_a=u8(pin.name), "kind"_a=keyOf(pin.kind), "signal"_a=u8(pin.signal)));
                 }
             }
             return rows;
-        }, "Pins as dictionaries of id, device id, number, name and kind.")
+        }, "Pins as dictionaries of id, device id, number, name, kind and signal, which only those of a circuit board have.")
         .def("connect", [](const PyElectrical& d, const std::string& from, const std::string& to,
                            py::object number, const std::string& colour, const std::string& type, py::object size,
                            const std::string& signal, const std::string& cable, const std::string& core,
@@ -429,6 +436,38 @@ void defineElectrical(py::module_& m) {
             d.edit(QStringLiteral("Add Device"), [&](Project& p) { p = addDevice(std::move(p), device); });
             return key(device.id);
         }, "tag"_a="", "part_number"_a="", "Add a device and return its id. An empty tag takes the next free D number.")
+        .def("add_board", [](const PyElectrical& d, const py::object& board, const std::string& tag) {
+            const auto file = py::isinstance<PyDocument>(board) ? board.cast<const PyDocument&>().get().filePath() : pathOf(board);
+            if (file.isEmpty()) throw Error("Save the board before adding it.");
+            d.edit(QStringLiteral("Add Board"), [&](Project& p) { p = addBoard(std::move(p), file, q(tag)); });
+            return key(d.project().devices.back().id);
+        }, "board"_a, "tag"_a="",
+           "Add a circuit board (.blpcb), or a part that holds one, as one device and return its id. Its pins are those of the board's "
+           "connectors, such as J1.3, with their signals. An empty tag takes the next free A number. Connect them as 'A1.J1.3'.")
+        .def_property_readonly("board_changes", [](const PyElectrical& d) {
+            d.wiring().lookAtBoards();
+            py::list rows;
+            constexpr const char* kinds[]{"gone", "signal", "number", "name", "new"};
+            for (const auto& c : d.wiring().boardChanges()) {
+                rows.append(py::dict("kind"_a=kinds[int(c.kind)], "device"_a=key(c.device), "pin"_a=key(c.pin), "number"_a=u8(c.number),
+                                     "before"_a=u8(c.before), "now"_a=u8(c.now), "wires"_a=strings(c.wires), "text"_a=u8(textOf(d.project(), c))));
+            }
+            return rows;
+        }, "What is different on the boards of this project from the pins it knows: dictionaries of kind (gone, signal, number, name or "
+           "new), device and pin ids, number, before, now, the numbers of the wires on the pin, and text.")
+        .def_property_readonly("board_problems", [](const PyElectrical& d) {
+            d.wiring().lookAtBoards();
+            py::dict rows;
+            for (const auto& [device, why] : d.wiring().boardProblems().asKeyValueRange()) rows[py::str(key(device))] = u8(why);
+            return rows;
+        }, "Why a board cannot be read, by device id. Its last known pins are kept.")
+        .def("update_boards", [](const PyElectrical& d, const std::vector<std::string>& devices) {
+            QSet<QUuid> ids;
+            for (const auto& device : devices) ids.insert(uuid(device));
+            try { return d.wiring().updateBoards(ids); }
+            catch (const std::exception& e) { throw Error(e.what()); }
+        }, "devices"_a=std::vector<std::string>{}, "Take over how the boards are now, of these devices or of all. Pins that are gone stay while "
+           "they have wires. Returns whether anything was different.")
         .def("add_pin", [](const PyElectrical& d, const std::string& device, const std::string& number,
                            const std::string& name, const std::string& kind) {
             DevicePin pin;

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "doc/BoardWay.h"
 #include "kernel/Naming.h"
 #include "planar/Point.h"
 
 #include <TopoDS_Shape.hxx>
+#include <gp_Trsf.hxx>
 #include <QColor>
 #include <QUuid>
 
@@ -60,6 +62,7 @@ struct BoardShape {
     struct Pin {
         std::string number, signal;
         Point at; // local to the placement
+        std::string name; // "SDA", as its symbol or the file calls it
         bool operator==(const Pin&) const = default;
     };
     struct Placement {
@@ -97,6 +100,7 @@ struct BoardShape {
     std::vector<Area> areas;
     std::map<std::string, TopoDS_Shape> models; // optional solids in local millimetres, by body name
     std::optional<BoardLink> link;
+    std::map<std::string, BoardWay> connectors; // what somebody has put right, by the identity of the part. A reload keeps it
     // A STEP plate retains the supplied solid, including rebates and any fused parts.
     // Its face roles are in traversal order. Hole indices take their names after matching.
     std::vector<std::string> plateFaces;
@@ -130,6 +134,8 @@ struct BoardShape {
 struct Feature;
 struct BuildState;
 QUuid boardPartId(const QUuid& feature, const std::string& reference);
+// From the frame of a part's footprint to that of the board. `thickness` in mm.
+gp_Trsf boardPose(const BoardShape::Placement& part, double thickness);
 // `before`: the same feature as it was built last. The plate and the parts that did not change are taken over from it.
 void buildBoard(Feature& feature, BuildState& state, const Feature* before = nullptr);
 TopoDS_Shape boardPrism(const BoardShape::Loop& boundary, int64_t height);

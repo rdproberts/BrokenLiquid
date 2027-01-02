@@ -1,39 +1,45 @@
-#include "assembly/AssemblyRebuild.h"
 #include "assembly/AssemblyDocument.h"
-#include <algorithm>
+#include "assembly/AssemblyRebuild.h"
 #include "core/Settings.h"
-#include "electrical/WiringDocument.h"
-#include "electrical/ConnectionTable.h"
-#include "electrical/Harness.h"
-#include "ui/electrical/ConnectionGrid.h"
-#include "ui/electrical/HarnessViewCommand.h"
-#include "ui/DocumentView.h"
 #include "doc/Document.h"
 #include "drawing/DrawingDocument.h"
-#include "ui/electrical/ConnectorTools.h"
-#include "ui/electrical/ReportPanel.h"
-#include "ui/electrical/DiagramPanel.h"
-
-#include <QTimer>
-#include <QTableView>
-#include <spdlog/spdlog.h>
+#include "electrical/ConnectionTable.h"
+#include "electrical/Harness.h"
+#include "electrical/WiringDocument.h"
 #include "python/Host.h"
 #include "ui/CommandBar.h"
 #include "ui/CommandRegistry.h"
+#include "ui/DocumentView.h"
 #include "ui/MainWindow.h"
+#include "ui/electrical/ConnectionGrid.h"
+#include "ui/electrical/ConnectorTools.h"
+#include "ui/electrical/DiagramPanel.h"
+#include "ui/electrical/HarnessViewCommand.h"
+#include "ui/electrical/ReportPanel.h"
 
+#include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSet>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabWidget>
+#include <QTableView>
+#include <QTimer>
 #include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <spdlog/spdlog.h>
+
+#include <algorithm>
 
 namespace bl::ui {
 namespace {
@@ -70,8 +76,10 @@ public:
     }
 
     void follow(WiringDocument* d) {
+        if (d) d->lookAtBoards(); // one may have been edited in another tab
         if (document == d) return;
         disconnect(connection);
+        disconnect(boardConnection);
         disconnect(titleConnection);
         document = d;
         if (d) {
@@ -81,6 +89,7 @@ public:
                 else refresh();
             });
             titleConnection = connect(d, &doc::DocumentBase::titleChanged, this, [this] { refresh(); });
+            boardConnection = connect(d, &WiringDocument::boardsChanged, this, [this] { deferred.start(0); });
         }
         refresh();
     }
@@ -127,15 +136,29 @@ private:
             const auto* connected = document->connections().of(id);
             return connected ? connected->name : QString();
         };
+        QHash<QUuid, QStringList> boards; // what is different there, by device and by pin
+        for (const auto& change : document->boardChanges()) {
+            boards[change.device] << textOf(p, change);
+            if (!change.pin.isNull()) boards[change.pin] << textOf(p, change);
+        }
         for (const auto& device : p.devices) {
-            auto* node = add(devices, device.tag, device.id,
-                             tr("Device %1\nPart number   %2\nPins   %3\nSymbol   %4")
-                                 .arg(device.tag, device.partNumber).arg(device.pins.size()).arg(device.symbol));
+            const auto problem = document->boardProblems().value(device.id);
+            const auto different = boards.value(device.id);
+            auto detail = tr("Device %1\nPart number   %2\nPins   %3\nSymbol   %4")
+                              .arg(device.tag, device.partNumber).arg(device.pins.size()).arg(device.symbol);
+            if (!device.board.id.isNull()) detail = tr("Circuit board %1\nFile   %2\nConnector pins   %3").arg(device.tag, device.board.path).arg(device.pins.size());
+            if (!problem.isEmpty()) detail += "\n" + problem;
+            if (!different.isEmpty()) detail += "\n" + tr("Different on the board:") + "\n" + different.join("\n");
+            auto* node = add(devices, !problem.isEmpty() ? tr("%1  (board missing)").arg(device.tag) : different.isEmpty() ? device.tag : tr("%1  (out of date)").arg(device.tag),
+                             device.id, detail);
             for (const auto& pin : device.pins) {
                 const auto name = tr("%1 pin %2").arg(device.tag, pin.number);
                 ends.insert(pin.id, name);
-                add(node, pin.number + "  " + pin.name, pin.id,
-                    tr("%1\n%2\nSignal   %3").arg(name, pin.name, signal(pin.id)));
+                const auto now = boards.value(pin.id);
+                auto text = pin.number + "  " + pin.name;
+                if (!pin.signal.isEmpty() && pin.signal != pin.name) text += "  " + pin.signal;
+                add(node, now.isEmpty() ? text : tr("%1  (out of date)").arg(text), pin.id,
+                    tr("%1\n%2\nSignal   %3").arg(name, pin.name, pin.signal.isEmpty() ? signal(pin.id) : pin.signal) + (now.isEmpty() ? QString() : "\n" + now.join("\n")));
             }
         }
         auto* splices = group(tr("Splices"), p.splices.size());
@@ -174,10 +197,43 @@ private:
     QTimer deferred;
     QPointer<WiringDocument> document;
     QUuid shown; // whose items are in the tree
-    QMetaObject::Connection connection, titleConnection;
+    QMetaObject::Connection connection, titleConnection, boardConnection;
     QTreeWidget* tree;
     QPlainTextEdit* properties;
 };
+// What is different on the boards, and with the button it is taken over.
+void showBoardChanges(WiringDocument& d, QWidget* parent) {
+    d.lookAtBoards();
+    QStringList lines;
+    bool any = false;
+    for (const auto& device : d.project().devices)
+        if (const auto why = d.boardProblems().value(device.id); !why.isEmpty()) lines << device.tag + ": " + why;
+    for (const auto& change : d.boardChanges()) {
+        const bool stays = change.kind == BoardChange::Kind::Gone && !change.wires.isEmpty();
+        any |= !stays;
+        lines << textOf(d.project(), change) + (stays ? QObject::tr(". Move them to another pin") : QString());
+    }
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Update from Board"));
+    dialog.resize(620, 340);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* text = new QLabel(lines.isEmpty() ? QObject::tr("The boards are as this project knows them.")
+                                            : QObject::tr("This is different on the boards. Look at the wires named before you go on: they stay on their pins."));
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    auto* list = new QListWidget;
+    list->setWordWrap(true);
+    list->addItems(lines);
+    list->setVisible(!lines.isEmpty());
+    layout->addWidget(list, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* update = buttons->addButton(QObject::tr("Update"), QDialogButtonBox::AcceptRole);
+    update->setEnabled(any);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted) d.updateBoards();
+}
 } // namespace
 
 void MainWindow::runConnectionTableDemo(bool previewImport) {
@@ -260,6 +316,26 @@ void MainWindow::registerElectrical() {
             QMessageBox::warning(this, tr("Add Device"), QString::fromUtf8(e.what()));
         }
     });
+    m_registry->add({"electrical.board", tr("Add Board…"), tr("Add a circuit board with the pins of its connectors and their signals"), "tree-board"}, [this] {
+        QPointer<WiringDocument> d = wiring(activeView());
+        if (!d) return;
+        const auto file = QFileDialog::getOpenFileName(this, tr("Add Board"), QFileInfo(d->filePath()).absolutePath(),
+                                                       tr("Circuit boards and parts that hold one (*.blpcb *.blpart)"));
+        if (!d || file.isEmpty()) return;
+        try {
+            d->transact(tr("Add Board"), [&](Project& p) {
+                p = addBoard(std::move(p), file);
+                return true;
+            });
+            const auto& added = d->project().devices.back();
+            showStatus(tr("%1 has %n connector pin(s). Connect them as %2.", nullptr, int(added.pins.size())).arg(added.tag, added.tag + "." + added.pins.front().number), 12000);
+        } catch (const std::runtime_error& e) {
+            QMessageBox::warning(this, tr("Add Board"), QString::fromUtf8(e.what()));
+        }
+    });
+    m_registry->add({"electrical.boards", tr("Update from Board…"), tr("See what is different on the boards of this project and take it over"), "board-update"}, [this] {
+        if (QPointer<WiringDocument> d = wiring(activeView())) showBoardChanges(*d, this);
+    });
     m_registry->add({"electrical.link", tr("Link Assembly"), tr("Choose the assembly this wiring belongs to"), "new-assembly"},
                     [this] {
         QPointer<WiringDocument> d = wiring(activeView());
@@ -291,10 +367,12 @@ bool MainWindow::offersConnectors() {
 void MainWindow::showElectrical() {
     auto* d = wiring(activeView());
     auto* part = activeDocument();
-    const bool harness = part && (part->model().routeCount || !part->model().connections.empty());
+    // The connectors of a board are there in any case: they alone do not bring the tools for cables up.
+    const auto own = [](const doc::BuiltConnection& c) { return c.owner.isNull(); };
+    const bool harness = part && (part->model().routeCount || std::ranges::any_of(part->model().connections, own));
     const auto* assembly = activeAssembly();
-    const bool connections = assembly && std::ranges::any_of(assembly->model().components, [](const auto& c) {
-        return c.part && !c.suppressed && (!c.part->connections.empty() || c.part->routeCount);
+    const bool connections = assembly && std::ranges::any_of(assembly->model().components, [&](const auto& c) {
+        return c.part && !c.suppressed && (std::ranges::any_of(c.part->connections, own) || c.part->routeCount);
     });
     const auto* saved = part ? harnessFeature(part->model()) : nullptr;
     bool stale = false;
@@ -330,7 +408,7 @@ void MainWindow::showElectrical() {
     auto* create = m_registry->action(QStringLiteral("file.new.electrical"));
     const bool changed = create->isVisible() != offer;
     create->setVisible(offer);
-    for (const auto& id : {"electrical.device", "electrical.link", "electrical.reports", "electrical.diagram"}) {
+    for (const auto& id : {"electrical.device", "electrical.board", "electrical.boards", "electrical.link", "electrical.reports", "electrical.diagram"}) {
         auto* a = m_registry->action(QLatin1String(id));
         a->setVisible(offer);
         a->setEnabled(d != nullptr);
@@ -339,7 +417,7 @@ void MainWindow::showElectrical() {
     if (changed) refreshCommandSearch();
     if (connectors && m_electricalTab < 0) {
         m_electricalTab = m_commandBar->addTab(tr("Electrical"));
-        m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.link", "electrical.diagram", "electrical.reports"});
+        m_commandBar->addGroup(m_electricalTab, {"file.new.electrical", "electrical.device", "electrical.board", "electrical.boards", "electrical.link", "electrical.diagram", "electrical.reports"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.harness", "electrical.route", "electrical.symbol"});
         m_commandBar->addGroup(m_electricalTab, {"electrical.data", "electrical.insert", "electrical.plug"});
     }

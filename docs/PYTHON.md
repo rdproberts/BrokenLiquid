@@ -464,7 +464,7 @@ A part document.
 - `bounds`: ((xmin, ymin, zmin), (xmax, ymax, zmax)) of every body.
 - `color` (can be set)
 - `configurations`: A copy of the table, keyed by configuration name, with cell values as text.
-- `connections`: The connection points and clips, with their pins worked out.
+- `connections`: The connection points and clips, with their pins worked out. Those of a circuit board are its connectors, by their references, with the signals of the board.
 - `electrical` (can be set): Electrical data as a dictionary. Assign a copy with maker, number, description, kind (plug, socket, terminal or cable), series, mating_number, wire_sizes, terminals and accessories (lists of strings). point selects a connection feature. pins uses the same labels as set_pins. separate=True writes beside a saved part or STEP file.
 - `equations` (can be set): Variables and equations: {"Width": "40mm", "Sketch1.D1": "Width / 2"}. Set a whole new one to change them.
 - `errors`: What did not build, and the equations and the configuration that do not work out, as texts.
@@ -712,6 +712,7 @@ The four lines of a rectangle.
 An entry of a part's history.
 
 - `board_areas`: Area kind, side, maximum height in mm and whether the area follows a local sketch.
+- `board_connectors`: The connectors of a board from a file, as Board.connectors has them for a board design.
 - `board_messages`: The most recent board reload's list of changes.
 - `board_parts`: Board placements with reference, guessed, value, kind, at, angle, bottom, height, model and (number, net) pins.
 - `board_places`: Connector centres or boss tops in housing coordinates (mm), including missing references.
@@ -750,6 +751,7 @@ An entry of a part's history.
 - `route_junction(segment, fraction)`: Split a segment at a fraction of its length, keeping the wires continuous.
 - `route_splice(segment, fraction, kind, length)`: End the wires and start new ones across a splice of length in mm.
 - `separate_run(segment, wire, via)`: Take a wire out of a shared run via a point or clip.
+- `set_board_connector(reference, out)`: out: "up" away from the board, or "+X", "-X", "+Y", "-Y" as seen from above; True or False for whether it is a connector at all; None to go by its reference, its footprint and its body again.
 - `set_cut(wire=0, **filters)`: Set start and end allowances, slack percent, step and moving on one wire (zero-based). None clears an override. Add both ends, then slack, then round up.
 - `slide_junction(node, segment, fraction)`: Move a junction a fraction of the way along an adjoining segment.
 
@@ -977,6 +979,7 @@ A circuit board document. A preview: its file format may still change.
 - `areas`
 - `check_weights`: How much each kind of finding weighs in this design: "off", "warning" or "error".
 - `components`
+- `connectors`: The connectors on the board: dictionaries of reference, kind, bottom, out (the way wires leave, "up" or a side such as "+X") and pins with number, name and signal. They are connection points of the board in an assembly.
 - `copper_layers`: From the top: "top-copper", "inner-1", ..., "bottom-copper".
 - `doubled_references`: References that several components have.
 - `footprints`: The names of the footprints this board has copies of.
@@ -1040,6 +1043,7 @@ A circuit board document. A preview: its file format may still change.
 - `restore_fit(first: PlacedPart, second: PlacedPart)`: Removes an exception for two placed parts.
 - `save_to_library(name, library=None, *, replace=False) -> bool`: Copies a saved component to a library (None for your own). Returns False if unchanged. Replacing different content requires replace=True.
 - `set_check_weight(kind, weight)`
+- `set_connector(reference, out)`: out: "up" away from the board, or "+X", "-X", "+Y", "-Y" as seen from above; True or False for whether it is a connector at all; None to go by its reference, its footprint and its body again.
 - `set_copper_layers(count)`: Gives the board that many layers, with usual thicknesses that add up to 1.6 mm.
 - `set_outline(source=None) -> Sketch`: Gives the board another outline and returns its sketch. source: a sketch or a flat face of a part, a list of corners (x, y) in mm, the path of a DXF file or of a board file, whose keep-outs come along; None: an empty sketch to draw in. Holes at the same place keep their names.
 - `set_parts(components, **filters)`: Changes several components at once, as one undo step: set_parts(row["components"], part_number="CT-100N", maker="Contoso"). Takes value, part_number, maker, alternatives, footprint, do_not_fit, locked, and fields={"Tolerance": "1%"}.
@@ -1285,15 +1289,18 @@ A wiring project. Lists are snapshots with stable string ids.
 
 - `assembly_path`: The linked assembly path, empty for a standalone project.
 - `assembly_problem`: Why the assembly could not be found, empty if all is well.
+- `board_changes`: What is different on the boards of this project from the pins it knows: dictionaries of kind (gone, signal, number, name or new), device and pin ids, number, before, now, the numbers of the wires on the pin, and text.
+- `board_problems`: Why a board cannot be read, by device id. Its last known pins are kept.
 - `cables`: Cables with tag, type and the ids of their wires in core order.
-- `devices`: Devices as dictionaries of id, tag and part_number.
+- `devices`: Devices as dictionaries of id, tag, part_number and board, the file of a circuit board or empty.
 - `harnesses`: Harnesses with name and the ids of their wires.
-- `pins`: Pins as dictionaries of id, device id, number, name and kind.
+- `pins`: Pins as dictionaries of id, device id, number, name, kind and signal, which only those of a circuit board have.
 - `report_names`: The preset and saved report names.
 - `signals`: Connected groups with name and lists of pin, wire and splice ids, worked out from the wiring.
 - `splices`: Splices as dictionaries of id and tag.
 - `unrouted`: Wire numbers without a route in the linked assembly, including unmatched ends.
 - `wires`: Connection table rows with stable wire and terminal ids. Empty from or to means an open end.
+- `add_board(board, tag="") -> str`: Add a circuit board (.blpcb), or a part that holds one, as one device and return its id. Its pins are those of the board's connectors, such as J1.3, with their signals. An empty tag takes the next free A number. Connect them as 'A1.J1.3'.
 - `add_cable(tag, cores: list[str]) -> str`: Group wire ids in core order and return the cable id.
 - `add_device(tag="", part_number="") -> str`: Add a device and return its id. An empty tag takes the next free D number.
 - `add_harness(name, wires: list[str]) -> str`: Group wire ids in a harness and return its id.
@@ -1319,6 +1326,7 @@ A wiring project. Lists are snapshots with stable string ids.
 - `report(name, *, csv=None, pdf=None) -> list[list[str]]`: Return the current rows, headings first. Optionally write CSV or paged PDF. Use 'wire lengths' for totals by type. Missing or out-of-date harness cuts and unknown masses leave blanks.
 - `save_report(name, source, *, columns=None, order=None, group_by=None, sums=None, filter="", page_rows=30)`: Save a named report based on a preset. Lists use column headings. Prefix an order key with - for descending. Filter by text or Column=value. Rows of one group become one, with sums and their Count. Sums without grouping give one total. Choose 1 to 30 rows per sheet.
 - `set_cut_defaults(**filters)`: Set project defaults for start and end insertion lengths, slack percent, step and moving. None clears a field.
+- `update_boards(devices: list[str]=[]) -> bool`: Take over how the boards are now, of these devices or of all. Pins that are gone stay while they have wires. Returns whether anything was different.
 - `update_harness(part: Part)`: Refresh the open harness from the table as one undoable part edit. Save the part to keep the change.
 - `wiring_diagram(path=None, *, review=False, reset=False) -> dict`: Lay out the project, keeping previous positions by id. Returns pages (count), items and files. Pages and rows start at 1. Pin rows are relative to their box. Give a PDF, SVG or DXF path to export. review clears new marks and reset starts a fresh layout.
 

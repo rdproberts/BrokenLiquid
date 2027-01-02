@@ -186,7 +186,7 @@ void drill(BoardShape& out, const read::Part& part, const read::Pad& pad, const 
 
 void includePad(BoardShape::Placement& item, const read::Part& part, const read::Pad& pad) {
     const auto local = onBoard(pad.place.at, part.bottom);
-    if (!pad.number.empty()) item.pins.push_back({pad.number, pad.net.name, local});
+    if (!pad.number.empty()) item.pins.push_back({pad.number, pad.net.name, local, pad.pinFunction});
     const auto angle = pad.place.angle - part.place.angle;
     for (auto x : {-pad.size.x / 2, pad.size.x / 2}) {
         for (auto y : {-pad.size.y / 2, pad.size.y / 2}) {
